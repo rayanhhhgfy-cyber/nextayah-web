@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/mushaf_palette.dart';
 import '../core/platform_utils.dart';
 import '../maglis/maglis_controller.dart';
 import 'mushaf_overlays.dart';
@@ -1044,7 +1045,6 @@ class _MushafViewState extends State<MushafView>
       ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout) {
     if (page.isDisposed) return;
     final app = AppState.instance;
-    final c = app.colors;
     final isDark = app.isDarkMode;
     final neutralRingColor = isDark
         ? const Color(0xFF94A3B8).withValues(alpha: 0.30)
@@ -1055,8 +1055,8 @@ class _MushafViewState extends State<MushafView>
       page,
       layout,
       app: app,
-      surfaceColor: c.surface,
-      goldColor: c.gold,
+      surfaceColor: MushafPalette.of(isDark).paper,
+      goldColor: MushafPalette.of(isDark).gold,
       neutralRingColor: neutralRingColor,
       paintNeutral: true,
       paintActive: false,
@@ -1083,8 +1083,8 @@ class _MushafViewState extends State<MushafView>
       page,
       layout,
       app: app,
-      surfaceColor: c.surface,
-      goldColor: c.gold,
+      surfaceColor: MushafPalette.of(app.isDarkMode).paper,
+      goldColor: MushafPalette.of(app.isDarkMode).gold,
       controller: widget.controller,
       paintNeutral: false,
       paintActive: true,
@@ -1108,31 +1108,31 @@ class _MushafViewState extends State<MushafView>
   @override
   Widget build(BuildContext context) {
     final app = AppState.instance;
-    final c = app.colors;
+    final pal = MushafPalette.of(app.isDarkMode);
 
     if (_isLoading) {
-      return ColoredBox(
-        color: c.surface,
+      return _MushafBackdrop(
+        palette: pal,
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                width: 34,
-                height: 34,
+                width: 36,
+                height: 36,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.4,
-                  color: c.primary,
+                  color: pal.goldBright,
                 ),
               ),
-              const SizedBox(height: 14),
-              Text(
+              const SizedBox(height: 16),
+              const Text(
                 'اتلو القرآن',
                 style: TextStyle(
                   fontFamily: 'cairo',
-                  fontSize: 17,
+                  fontSize: 19,
                   fontWeight: FontWeight.w700,
-                  color: c.textSecondary,
+                  color: Color(0xFFF2E7C9),
                 ),
               ),
             ],
@@ -1145,17 +1145,9 @@ class _MushafViewState extends State<MushafView>
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final safeTop = math.max(padding.top, viewPadding.top);
     final safeBottom = math.max(padding.bottom, viewPadding.bottom);
-    final safeLeft = math.max(padding.left, viewPadding.left);
 
-    final double topPadding = safeTop > 0 ? safeTop + 4.0 : 8.0;
-
-    final bool isSessionActive =
-        widget.isRecording || MaglisController.instance.inSession;
-
-    final double pageLabelBottom =
-        isSessionActive ? (safeBottom + 30.0) : (safeBottom + 74.0);
-
-    final double bottomPadding = safeBottom + 90.0;
+    final double topPadding = safeTop + 10.0;
+    final double bottomPadding = safeBottom + 96.0;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1168,14 +1160,16 @@ class _MushafViewState extends State<MushafView>
             final double usableHeight = math.max(
                 0.0, constraints.maxHeight - topPadding - bottomPadding);
             final bool isWideScreen = constraints.maxWidth > 650;
+            // The physical sheet: fills phones edge-to-edge (small desk
+            // margin), and on desktop is a centered page of at most 800px
+            // on the emerald desk — never a narrow column in a black void.
             final double pageContainerWidth = isWideScreen
-                ? math.min(constraints.maxWidth, usableHeight * 0.72)
-                : constraints.maxWidth;
+                ? math.min(
+                    math.min(constraints.maxWidth - 48.0, 800.0),
+                    usableHeight * 0.74)
+                : constraints.maxWidth - 16.0;
 
-            final viewportSize = Size(
-              pageContainerWidth,
-              usableHeight,
-            );
+            final viewportSize = Size(pageContainerWidth, usableHeight);
             if (MushafProvider.instance.lastViewportSize != viewportSize) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted) {
@@ -1184,90 +1178,185 @@ class _MushafViewState extends State<MushafView>
               });
             }
 
-            final double pageLabelLeft =
-                isWideScreen && constraints.maxWidth > pageContainerWidth
-                    ? ((constraints.maxWidth - pageContainerWidth) / 2 + 16.0)
-                    : (safeLeft + 16.0);
-
-            return Listener(
-              onPointerSignal: _onPointerSignal,
-              child: Stack(
-                children: [
-                  Padding(
-                    padding:
-                        EdgeInsets.only(top: topPadding, bottom: bottomPadding),
-                    child: Center(
-                      child: SizedBox(
-                        width: pageContainerWidth,
-                        height: usableHeight,
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: (notification) {
-                            if (notification is ScrollStartNotification) {
-                              MushafProvider.instance.isPageScrolling.value =
-                                  true;
-                            } else if (notification is ScrollEndNotification) {
-                              _onScrollEnd();
-                            } else if (notification is UserScrollNotification) {
-                              if (notification.direction ==
-                                  ScrollDirection.idle) {
-                                _onScrollEnd();
-                              } else {
-                                MushafProvider.instance.isPageScrolling.value =
-                                    true;
-                              }
-                            }
-                            return false;
-                          },
-                          child: PageView.builder(
-                            controller: _pageController,
-                            itemCount: QuranMetadata.maxPage,
-                            padEnds: false,
-                            physics: const ClampingScrollPhysics(),
-                            onPageChanged: _onPageChangedFromScroll,
-                            itemBuilder: (context, index) =>
-                                _buildPageItem(context, index + 1),
+            return _MushafBackdrop(
+              palette: pal,
+              child: Listener(
+                onPointerSignal: _onPointerSignal,
+                child: Stack(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(
+                          top: topPadding, bottom: bottomPadding),
+                      child: Center(
+                        child: Container(
+                          width: pageContainerWidth,
+                          height: usableHeight,
+                          decoration: BoxDecoration(
+                            color: pal.paper,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: pal.gold.withValues(alpha: 0.55),
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                blurRadius: 36,
+                                offset: const Offset(0, 14),
+                              ),
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.25),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: (notification) {
+                                if (notification
+                                    is ScrollStartNotification) {
+                                  MushafProvider
+                                      .instance.isPageScrolling.value = true;
+                                } else if (notification
+                                    is ScrollEndNotification) {
+                                  _onScrollEnd();
+                                } else if (notification
+                                    is UserScrollNotification) {
+                                  if (notification.direction ==
+                                      ScrollDirection.idle) {
+                                    _onScrollEnd();
+                                  } else {
+                                    MushafProvider
+                                        .instance.isPageScrolling.value = true;
+                                  }
+                                }
+                                return false;
+                              },
+                              child: PageView.builder(
+                                controller: _pageController,
+                                itemCount: QuranMetadata.maxPage,
+                                padEnds: false,
+                                physics: const ClampingScrollPhysics(),
+                                onPageChanged: _onPageChangedFromScroll,
+                                itemBuilder: (context, index) =>
+                                    _buildPageItem(context, index + 1),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  if (widget.showBottomPageNumber)
+                    // Running heads + page medallion, bound to the sheet.
                     Positioned(
-                      left: pageLabelLeft,
-                      bottom: pageLabelBottom,
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: AppState.instance.currentMushafPage,
-                        builder: (context, currentPage, _) {
-                          final int page =
-                              currentPage > 0 ? currentPage : _currentPage;
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: c.glassSurface,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: c.gold.withValues(alpha: 0.45),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: Text(
-                              QuranTypography.toArabicDigits(page),
-                              textDirection: TextDirection.rtl,
-                              textScaler: TextScaler.noScaling,
-                              style: TextStyle(
-                                fontFamily: 'cairo',
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: c.textSecondary,
-                                height: 1.0,
-                              ),
-                            ),
-                          );
-                        },
+                      top: topPadding,
+                      bottom: bottomPadding,
+                      left: (constraints.maxWidth - pageContainerWidth) / 2,
+                      width: pageContainerWidth,
+                      child: IgnorePointer(
+                        child: ValueListenableBuilder<int>(
+                          valueListenable:
+                              AppState.instance.currentMushafPage,
+                          builder: (context, currentPage, _) {
+                            final int page =
+                                currentPage > 0 ? currentPage : _currentPage;
+                            final int? surah = MushafProvider.instance
+                                .getDominantSurahOnPage(page);
+                            final String surahName = surah == null
+                                ? ''
+                                : QuranMetadata.getSurahNameArabic(surah);
+                            final int juz = MushafPalette.juzForPage(page);
+                            final headStyle = TextStyle(
+                              fontFamily: 'cairo',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: pal.inkSoft,
+                              height: 1.0,
+                            );
+                            return Stack(
+                              children: [
+                                Positioned(
+                                  top: 21,
+                                  right: 26,
+                                  child: Text(
+                                    surahName.isEmpty
+                                        ? ''
+                                        : 'سورة $surahName',
+                                    textScaler: TextScaler.noScaling,
+                                    style: headStyle,
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 21,
+                                  left: 26,
+                                  child: Text(
+                                    'الجزء ${QuranTypography.toArabicDigits(juz)}',
+                                    textScaler: TextScaler.noScaling,
+                                    style: headStyle,
+                                  ),
+                                ),
+                                if (widget.showBottomPageNumber)
+                                  Positioned(
+                                    bottom: 6,
+                                    left: 0,
+                                    right: 0,
+                                    child: Center(
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: pal.paper,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                              color: pal.gold, width: 1.4),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: pal.gold
+                                                  .withValues(alpha: 0.35),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Container(
+                                          width: 27,
+                                          height: 27,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: pal.gold
+                                                  .withValues(alpha: 0.55),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            QuranTypography.toArabicDigits(
+                                                page),
+                                            textDirection: TextDirection.rtl,
+                                            textScaler: TextScaler.noScaling,
+                                            style: TextStyle(
+                                              fontFamily: 'cairo',
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: pal.ink,
+                                              height: 1.0,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
-                ],
+                  ],
+                ),
               ),
             );
           },
@@ -1399,7 +1488,7 @@ class _MushafPageItemState extends State<_MushafPageItem> {
       if (!_isLoading) {
         _resolvePage();
       }
-      return ColoredBox(color: c.surface);
+      return ColoredBox(color: MushafPalette.of(AppState.instance.isDarkMode).paper);
     }
 
     return Stack(
@@ -1412,9 +1501,9 @@ class _MushafPageItemState extends State<_MushafPageItem> {
           selectionEnabled: false,
           layout: MushafProvider.mushafLayout,
           hitMaxDistance: 28.0,
-          paper: null,
+          paper: MushafPalette.of(AppState.instance.isDarkMode).paper,
           paperShadow: false,
-          defaultInk: c.text,
+          defaultInk: MushafPalette.of(AppState.instance.isDarkMode).ink,
           onSwipe: null, // Critical: let outer PageView drive horizontal motion
           onWordTap: (word, _) => widget.onWordTap(context, page!, word.index),
           onDecorationTap: (dec, _) => widget.onDecorationTap(dec),
@@ -1551,13 +1640,13 @@ class _MushafPageFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppState.instance.colors;
+    final pal = MushafPalette.of(AppState.instance.isDarkMode);
     return Positioned.fill(
       child: IgnorePointer(
         child: CustomPaint(
           painter: _MushafPageFramePainter(
-            gold: c.gold,
-            primary: c.primary,
+            gold: pal.gold,
+            primary: pal.emerald,
           ),
         ),
       ),
@@ -1573,42 +1662,126 @@ class _MushafPageFramePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 120 || size.height < 200) return;
+    // Printed-mushaf border: a confident double rule — thick gold outer,
+    // fine emerald inner — with corner diamonds. Not hairlines on black.
     final outer = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1
-      ..color = gold.withValues(alpha: 0.38);
+      ..strokeWidth = 2.4
+      ..color = gold.withValues(alpha: 0.90);
+    final mid = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9
+      ..color = gold.withValues(alpha: 0.65);
     final inner = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
-      ..color = primary.withValues(alpha: 0.20);
-    final r1 = RRect.fromRectAndRadius(
-      Rect.fromLTWH(7, 7, size.width - 14, size.height - 14),
-      const Radius.circular(14),
-    );
-    final r2 = RRect.fromRectAndRadius(
-      Rect.fromLTWH(12, 12, size.width - 24, size.height - 24),
-      const Radius.circular(10),
-    );
-    canvas.drawRRect(r1, outer);
-    canvas.drawRRect(r2, inner);
-    final diamond = Paint()..color = gold.withValues(alpha: 0.65);
+      ..strokeWidth = 1.1
+      ..color = primary.withValues(alpha: 0.55);
+    canvas.drawRect(
+        Rect.fromLTWH(9, 9, size.width - 18, size.height - 18), outer);
+    canvas.drawRect(
+        Rect.fromLTWH(14, 14, size.width - 28, size.height - 28), mid);
+    canvas.drawRect(
+        Rect.fromLTWH(18, 18, size.width - 36, size.height - 36), inner);
+
+    // Corner ornaments: filled gold diamond in an emerald ring.
     for (final corner in [
-      const Offset(7, 7),
-      Offset(size.width - 7, 7),
-      Offset(7, size.height - 7),
-      Offset(size.width - 7, size.height - 7),
+      const Offset(9, 9),
+      Offset(size.width - 9, 9),
+      Offset(9, size.height - 9),
+      Offset(size.width - 9, size.height - 9),
     ]) {
+      canvas.drawCircle(
+          corner, 6.5, Paint()..color = primary.withValues(alpha: 0.90));
+      final d = 4.6;
       final path = Path()
-        ..moveTo(corner.dx, corner.dy - 4)
-        ..lineTo(corner.dx + 4, corner.dy)
-        ..lineTo(corner.dx, corner.dy + 4)
-        ..lineTo(corner.dx - 4, corner.dy)
+        ..moveTo(corner.dx, corner.dy - d)
+        ..lineTo(corner.dx + d, corner.dy)
+        ..lineTo(corner.dx, corner.dy + d)
+        ..lineTo(corner.dx - d, corner.dy)
         ..close();
-      canvas.drawPath(path, diamond);
+      canvas.drawPath(path, Paint()..color = gold);
+    }
+
+    // Small diamonds centered on each edge, like a bound page marker.
+    for (final midPoint in [
+      Offset(size.width / 2, 9),
+      Offset(size.width / 2, size.height - 9),
+    ]) {
+      final d = 4.0;
+      final path = Path()
+        ..moveTo(midPoint.dx, midPoint.dy - d)
+        ..lineTo(midPoint.dx + d, midPoint.dy)
+        ..lineTo(midPoint.dx, midPoint.dy + d)
+        ..lineTo(midPoint.dx - d, midPoint.dy)
+        ..close();
+      canvas.drawPath(path, Paint()..color = gold);
     }
   }
 
   @override
   bool shouldRepaint(_MushafPageFramePainter old) =>
       old.gold != gold || old.primary != primary;
+}
+
+
+/// The desk the mushaf rests on: deep emerald gradient with a faint
+/// eight-point-star lattice, so desktop margins read as a reading desk,
+/// never empty black.
+class _MushafBackdrop extends StatelessWidget {
+  final MushafPalette palette;
+  final Widget child;
+  const _MushafBackdrop({required this.palette, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [palette.backdropTop, palette.backdropBottom],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _BackdropLatticePainter(
+          color: palette.goldBright.withValues(alpha: 0.055),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _BackdropLatticePainter extends CustomPainter {
+  final Color color;
+  const _BackdropLatticePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = color;
+    const step = 72.0;
+    const r = 20.0;
+    for (var y = step / 2; y < size.height + step; y += step) {
+      for (var x = step / 2; x < size.width + step; x += step) {
+        // Eight-point star: two overlapping squares, one rotated 45°.
+        canvas.drawRect(
+            Rect.fromCenter(center: Offset(x, y), width: r * 1.5, height: r * 1.5),
+            paint);
+        final d = r * 1.06;
+        final path = Path()
+          ..moveTo(x, y - d)
+          ..lineTo(x + d, y)
+          ..lineTo(x, y + d)
+          ..lineTo(x - d, y)
+          ..close();
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BackdropLatticePainter old) => old.color != color;
 }

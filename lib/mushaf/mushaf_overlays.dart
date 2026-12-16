@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/mushaf_palette.dart';
 
 /// Ultra-lightweight, zero-allocation single-pass overlay/underlay painters
 /// for Surah headers, Ayah audio indicators, and Tajweed tutorial tooltips.
@@ -100,14 +101,7 @@ class MushafOverlays {
     if (l == null) return;
 
     final double contentW = l.contentW;
-
-    _headerFillPaint.color = isDark
-        ? const Color(0xFF1E252D).withValues(alpha: 0.75)
-        : const Color(0xFFF7F4EB);
-
-    _headerBorderPaint.color = isDark
-        ? colors.gold.withValues(alpha: 0.20)
-        : colors.gold.withValues(alpha: 0.30);
+    final pal = MushafPalette.of(isDark);
 
     for (final h in headers) {
       final double top = h.y1 > h.y0 ? h.y0 : (h.titleY0 - 6.0);
@@ -116,13 +110,71 @@ class MushafOverlays {
 
       final double left = (h.x1 > h.x0 && h.x0 >= 0) ? h.x0 : 0.0;
       final double right = (h.x1 > h.x0 && h.x1 <= contentW) ? h.x1 : contentW;
-
       final rect = Rect.fromLTRB(left, top, right, bottom);
+      final hgt = rect.height;
+
+      // Illuminated band: warm gradient fill, like the printed surah header.
+      _headerFillPaint.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [pal.headerFill, pal.headerFillDeep, pal.headerFill],
+        stops: const [0.0, 0.5, 1.0],
+      ).createShader(rect);
       canvas.drawRect(rect, _headerFillPaint);
-      canvas.drawLine(
-          Offset(left, top), Offset(right, top), _headerBorderPaint);
-      canvas.drawLine(
-          Offset(left, bottom), Offset(right, bottom), _headerBorderPaint);
+      _headerFillPaint.shader = null;
+
+      // Double gold rules top and bottom.
+      _headerBorderPaint
+        ..color = pal.gold.withValues(alpha: 0.95)
+        ..strokeWidth = math.max(1.0, hgt * 0.045);
+      canvas.drawLine(Offset(left, top + 1), Offset(right, top + 1),
+          _headerBorderPaint);
+      canvas.drawLine(Offset(left, bottom - 1), Offset(right, bottom - 1),
+          _headerBorderPaint);
+      _headerBorderPaint
+        ..color = pal.gold.withValues(alpha: 0.55)
+        ..strokeWidth = math.max(0.6, hgt * 0.022);
+      final inset = math.max(3.0, hgt * 0.14);
+      canvas.drawLine(Offset(left, top + inset), Offset(right, top + inset),
+          _headerBorderPaint);
+      canvas.drawLine(Offset(left, bottom - inset),
+          Offset(right, bottom - inset), _headerBorderPaint);
+
+      // Diamond lattice strips just inside the rules (geometric pattern),
+      // kept clear of the centered calligraphy title.
+      final dia = math.max(2.2, hgt * 0.085);
+      _goldPaint.color = pal.gold.withValues(alpha: 0.75);
+      final step = dia * 3.4;
+      for (var x = left + step * 0.7; x < right - dia; x += step) {
+        for (final cy in [top + inset + dia * 1.15, bottom - inset - dia * 1.15]) {
+          final path = Path()
+            ..moveTo(x, cy - dia)
+            ..lineTo(x + dia, cy)
+            ..lineTo(x, cy + dia)
+            ..lineTo(x - dia, cy)
+            ..close();
+          canvas.drawPath(path, _goldPaint);
+        }
+      }
+
+      // Corner medallions: gold ring with emerald center.
+      final r = math.min(hgt * 0.30, 13.0);
+      for (final cx in [left + r + 4, right - r - 4]) {
+        final center = Offset(cx, rect.center.dy);
+        _goldPaint.color = pal.goldBright;
+        canvas.drawCircle(center, r, _goldPaint);
+        _goldPaint.color = pal.emerald;
+        canvas.drawCircle(center, r * 0.72, _goldPaint);
+        _goldPaint.color = pal.paper;
+        final d = r * 0.34;
+        final path = Path()
+          ..moveTo(center.dx, center.dy - d)
+          ..lineTo(center.dx + d, center.dy)
+          ..lineTo(center.dx, center.dy + d)
+          ..lineTo(center.dx - d, center.dy)
+          ..close();
+        canvas.drawPath(path, _goldPaint);
+      }
     }
   }
 
@@ -324,9 +376,9 @@ class MushafOverlays {
       colors: c,
       isDark: app.isDarkMode,
     );
-    final Color activeAyahBg =
-        Color.alphaBlend(palette.activeAyahBand, c.surface);
-    final Color defaultBg = c.surface;
+    final Color paper = MushafPalette.of(app.isDarkMode).paper;
+    final Color activeAyahBg = Color.alphaBlend(palette.activeAyahBand, paper);
+    final Color defaultBg = paper;
     _wordEraserStrokePaint.strokeWidth = 0.65 / ls;
 
     for (final entry in wordsByAyah.entries) {

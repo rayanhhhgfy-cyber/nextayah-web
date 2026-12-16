@@ -55,19 +55,19 @@ class BottomActionBar extends StatelessWidget {
       ? MicBarMode.maglis
       : (isRecording ? MicBarMode.recording : MicBarMode.normal);
 
+  // The bar is the mushaf's cover: deep emerald with gold tooling in both
+  // themes, ivory controls — one object with the page above it.
   static Color _btnBg(bool isDark, {bool isActive = false}) => isActive
-      ? const Color(0xFF10B981).withValues(alpha: isDark ? 0.22 : 0.15)
-      : (isDark ? const Color(0xFF1B2430) : const Color(0xFFF1F5F9));
+      ? const Color(0xFFC9A227).withValues(alpha: 0.28)
+      : const Color(0xFFF8F0DA).withValues(alpha: 0.10);
 
   static Color _btnBorder(bool isDark, {bool isActive = false}) => isActive
-      ? const Color(0xFF10B981).withValues(alpha: isDark ? 0.75 : 0.60)
-      : (isDark
-          ? Colors.white.withValues(alpha: 0.10)
-          : Colors.black.withValues(alpha: 0.08));
+      ? const Color(0xFFE3C565).withValues(alpha: 0.90)
+      : const Color(0xFFC9A227).withValues(alpha: 0.38);
 
   static Color _btnFg(bool isDark, {bool isActive = false}) => isActive
-      ? (isDark ? const Color(0xFF10B981) : const Color(0xFF059699))
-      : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B));
+      ? const Color(0xFFE3C565)
+      : const Color(0xFFF2E7C9);
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +84,7 @@ class BottomActionBar extends StatelessWidget {
             final bool isNarrow = maxW < 360.0;
 
             final double dockHeight = isNarrow ? 54.0 : 58.0;
-            const double dockRadius = 20.0;
+            const double dockRadius = 18.0;
             const double hPad = 6.0;
             const double borderW = 1.1;
             const double rightTuck = 4.0;
@@ -98,7 +98,7 @@ class BottomActionBar extends StatelessWidget {
             final double gap = isNarrow ? 5.0 : 6.0;
             final double maglisGap = isNarrow ? 4.0 : 5.0;
 
-            final double normalWidth = math.min(maxW - 20.0, 480.0);
+            final double normalWidth = math.min(maxW - 24.0, 620.0);
             final double recordingWidth = hPad +
                 borderW +
                 micWidth +
@@ -128,14 +128,10 @@ class BottomActionBar extends StatelessWidget {
                 (stdBtnWidth * 2.0) + (gap * 2.0) + 68.0;
             const double minMaglisActionWidth = 145.0;
 
-            final Color pillBg =
-                isDark ? const Color(0xE60B1220) : const Color(0xF2FFFEFA);
+            final Color pillBg = const Color(0xF20A3D2B);
             final Color pillBorder = isRecording
-                ? const Color(0xFFF43F5E)
-                    .withValues(alpha: isDark ? 0.45 : 0.35)
-                : (isDark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.black.withValues(alpha: 0.08));
+                ? const Color(0xFFF43F5E).withValues(alpha: 0.65)
+                : const Color(0xFFC9A227).withValues(alpha: 0.65);
 
             return Padding(
               padding: EdgeInsets.only(
@@ -165,7 +161,7 @@ class BottomActionBar extends StatelessWidget {
                           borderRadius: BorderRadius.circular(dockRadius),
                           border: Border.all(
                             color: pillBorder,
-                            width: borderW,
+                            width: 1.4,
                           ),
                           boxShadow: [
                             BoxShadow(
@@ -456,7 +452,7 @@ class BottomActionBar extends StatelessWidget {
   }) {
     final List<Color> gradient = isRecording
         ? const [Color(0xFFFF3B6B), Color(0xFFE11D48)]
-        : const [Color(0xFF10B981), Color(0xFF059669)];
+        : const [Color(0xFF0E7A55), Color(0xFF06402C)];
 
     final isArabic = AppState.instance.isArabic;
     return Semantics(
@@ -485,8 +481,8 @@ class BottomActionBar extends StatelessWidget {
             colors: gradient,
           ),
           border: Border.all(
-            color: const Color(0xFFC9A227).withValues(alpha: isDark ? 0.55 : 0.45),
-            width: 1.4,
+            color: const Color(0xFFE3C565),
+            width: 1.8,
           ),
           boxShadow: [
             BoxShadow(
@@ -857,9 +853,7 @@ class BottomActionBar extends StatelessWidget {
                 ),
                 Icon(
                   Icons.keyboard_arrow_down_rounded,
-                  color: isDark
-                      ? const Color(0xFF94A3B8)
-                      : const Color(0xFF64748B),
+                  color: const Color(0xFFC9A227),
                   size: isNarrow ? 15.0 : 16.5,
                 ),
               ],

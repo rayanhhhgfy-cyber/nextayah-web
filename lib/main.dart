@@ -177,44 +177,10 @@ class QuranApp extends StatelessWidget {
             fontFamily: 'cairo',
           ),
           builder: (context, child) {
-            Widget appWidget = child ?? const SizedBox.shrink();
-            if (kIsWeb) {
-              final media = MediaQuery.of(context);
-              final isWide = media.size.width > 480;
-              final constrainedWidth = isWide ? 480.0 : media.size.width;
-
-              appWidget = Scaffold(
-                backgroundColor:
-                    isDark ? Colors.black : const Color(0xFFE5E7EB),
-                body: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: c.bg,
-                        boxShadow: isWide
-                            ? [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.18),
-                                  blurRadius: 25,
-                                  spreadRadius: 5,
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: MediaQuery(
-                        data: media.copyWith(
-                          size: Size(constrainedWidth, media.size.height),
-                        ),
-                        child: appWidget,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }
-            return appWidget;
+            // Full-bleed on every screen: the mushaf sheet sizes itself
+            // (max 800px on desktop) over its emerald desk backdrop.
+            // The old 480px phone column on grey/black is gone.
+            return child ?? const SizedBox.shrink();
           },
           home: const _Orchestrator(),
         );

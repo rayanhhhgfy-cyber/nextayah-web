@@ -1232,9 +1232,11 @@ class QuranHighlightPalette {
       leadWordBand:
           colors.wordHighlight.withValues(alpha: isDark ? 0.20 : 0.18),
       activeAyahBorder: colors.gold.withValues(alpha: isDark ? 0.45 : 0.35),
+      // Soft yellow wash over the current ayah, like a printed-mushaf
+      // highlighter; same gold semantics, just visible on ivory paper.
       activeAyahBand: isDark
-          ? colors.gold.withValues(alpha: 0.14)
-          : colors.gold.withValues(alpha: 0.09),
+          ? const Color(0xFFE3C565).withValues(alpha: 0.20)
+          : const Color(0xFFF2C94C).withValues(alpha: 0.30),
     );
     _memoSig = sig;
     return _memoPalette = palette;

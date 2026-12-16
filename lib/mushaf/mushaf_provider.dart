@@ -40,14 +40,17 @@ class MushafProvider {
   static final MushafProvider instance = MushafProvider._();
 
   /// Canonical layout configuration for Quran Mushaf page view rendering and preloading.
+  /// Printed-mushaf margins: room at top for the running heads (surah/juz),
+  /// at bottom for the page medallion, and real side margins like the
+  /// physical page. surahFrames draws the print's own ornate frames.
   static const QvpViewLayout mushafLayout = QvpViewLayout(
-    padTop: 0,
-    padBottom: 0,
-    padSide: 4,
+    padTop: 40,
+    padBottom: 38,
+    padSide: 22,
     lineSpacing: 1.0,
     fillHeight: true,
     maxAspectSlack: 0.0,
-    surahFrames: false,
+    surahFrames: true,
   );
 
   QvpEngine? _engine;
