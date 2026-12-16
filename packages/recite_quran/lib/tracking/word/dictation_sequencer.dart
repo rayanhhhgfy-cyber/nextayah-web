@@ -252,6 +252,10 @@ class DictationSequencer {
             refEnd: refEnd,
             config: config,
             isTajweed: isTajweed,
+            // Current word: only jitter may be skipped free, so a wrong
+            // pronunciation cannot be swallowed. Lookahead: the skipped
+            // word's attempt must be consumable to flag it red.
+            freeStartLimit: skip == 0 ? 2 : 16,
           );
 
           if (result != null) {
@@ -328,11 +332,18 @@ class DictationSequencer {
       }
 
       if (!matched) {
+        // Reread recovery (both modes): the reciter went back and repeated
+        // earlier words (typically restarting the ayah). The forward-only
+        // cursor could never follow that, so tracking desynced for good.
+        if (!waitingForPartial && _attemptRereadRewind(unconsumed, unconsumedTs)) {
+          continue;
+        }
         // [AUTO RE-ANCHOR - LOSS OF TRACKING RECOVERY: START]
-        // In Dictation mode (Tajweed OFF), recover synchrony when reciter skips ahead.
-        // If unconsumed speech exceeds the stall threshold, any local partial match
-        // on the current word was merely an accidental prefix collision.
-        if (config.enableAutoReanchor && !isTajweed) {
+        // Recover synchrony when the reciter skips ahead (both modes; the
+        // ambiguity guard inside suppresses refrain jumps). If unconsumed
+        // speech exceeds the stall threshold, any local partial match on
+        // the current word was merely an accidental prefix collision.
+        if (config.enableAutoReanchor) {
           final int oldCursor = targetWordCursor;
           _attemptAutoReanchor();
           if (targetWordCursor != oldCursor) {
@@ -358,6 +369,118 @@ class DictationSequencer {
       );
       asrCharAnchor = keepCushion;
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // REREAD REWIND
+  // The reciter repeats earlier words (restarting the ayah, or correcting a
+  // word). Detection is deliberately strict to avoid false rewinds on common
+  // words: a candidate earlier word must match well AND be confirmed by the
+  // following word matching the remaining speech (or be a long exact match
+  // with nothing after it yet). On rewind, old verdicts from that word on
+  // are cleared via neutral events so highlights reset and the repeated
+  // recitation is tracked fresh.
+  // ─────────────────────────────────────────────────────────────────────────────
+  bool _attemptRereadRewind(String unconsumed, List<double> unconsumedTs) {
+    if (targetWordCursor == 0 || unconsumed.length < 4) return false;
+    const int lookbackWords = 48;
+    const double maxCost = 0.20;
+    final int from = max(0, targetWordCursor - lookbackWords);
+
+    int? bestWord;
+    double bestScore = double.infinity;
+
+    for (int w = from; w < targetWordCursor; w++) {
+      final result = _matcher.matchWord(
+        asrText: unconsumed,
+        asrTimestamps: unconsumedTs,
+        fullPhonemes: fullPhonemes,
+        refStart: wordBoundaries[w],
+        refEnd: wordBoundaries[w + 1],
+        config: config,
+        isTajweed: isTajweed,
+      );
+      if (result == null || result.isPartial || result.tokensConsumed <= 0) {
+        continue;
+      }
+      if (result.pathCost > maxCost) continue;
+
+      final int consumed = result.tokensConsumed;
+      final String rest = unconsumed.substring(min(consumed, unconsumed.length));
+      final int refLen = wordBoundaries[w + 1] - wordBoundaries[w];
+
+      double score;
+      if (rest.isEmpty) {
+        // Single repeated word, nothing after it yet: only trust a long,
+        // near-exact match (short common words are too ambiguous).
+        if (refLen < 6 || result.pathCost > 0.12) continue;
+        score = result.pathCost;
+      } else {
+        if (w + 1 >= _wordCount) continue;
+        final tsRest = unconsumedTs.length > consumed
+            ? unconsumedTs.sublist(consumed)
+            : const <double>[];
+        final confirm = _matcher.matchWord(
+          asrText: rest,
+          asrTimestamps: tsRest,
+          fullPhonemes: fullPhonemes,
+          refStart: wordBoundaries[w + 1],
+          refEnd: wordBoundaries[w + 2],
+          config: config,
+          isTajweed: isTajweed,
+        );
+        if (confirm == null) continue;
+        if (confirm.isPartial) {
+          // Next word is mid-utterance and prefix-matching: weak confirm,
+          // only with a strong first word.
+          if (result.pathCost > 0.10) continue;
+          score = result.pathCost + 0.05;
+        } else {
+          if (confirm.pathCost > maxCost) continue;
+          score = result.pathCost + confirm.pathCost;
+        }
+      }
+
+      // Prefer the best-scoring candidate; on ties prefer the nearest
+      // preceding start (the ayah just read, not a distant refrain).
+      if (score < bestScore - 0.001 ||
+          ((score - bestScore).abs() <= 0.001 &&
+              bestWord != null &&
+              w > bestWord)) {
+        bestScore = score;
+        bestWord = w;
+      }
+    }
+
+    if (bestWord == null) return false;
+    final int target = bestWord;
+    debugLog(
+      '⏪ [REREAD] Rewinding cursor $targetWordCursor -> $target '
+      '(score ${bestScore.toStringAsFixed(2)})',
+    );
+    // Clear old verdicts from the rewind point on (descending so the UI's
+    // active ayah settles on the rewound word).
+    final committed = <int>{
+      ...committedGreenWords.where((w) => w >= target),
+      ...committedRedWords.where((w) => w >= target),
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
+    for (final w in committed) {
+      onEvent(WordMatchedEvent(
+        wordId: w,
+        surahNumber: currentSurahNumber,
+        cleanAsr: '',
+        isNeutral: true,
+      ).toMap());
+    }
+    committedGreenWords.removeWhere((w) => w >= target);
+    committedRedWords.removeWhere((w) => w >= target);
+    targetWordCursor = target;
+    _pendingTail = null;
+    lastMatchedPhoneme = null;
+    _lastReanchorAttemptOffset = -1;
+    _lastReanchorAttemptLen = -1;
+    return true;
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -433,7 +556,7 @@ class DictationSequencer {
   }
 
   void _attemptAutoReanchor() {
-    if (!config.enableAutoReanchor || isTajweed) return;
+    if (!config.enableAutoReanchor) return;
     if (wordBoundaries.isEmpty || fullPhonemes.isEmpty) return;
 
     final int unconsumedLen = currentSegmentAsrText.length - asrCharAnchor;

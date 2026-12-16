@@ -242,6 +242,13 @@ class QuranDictationMatcher {
     required int refEnd,
     TrackerConfig config = const TrackerConfig(),
     bool isTajweed = false,
+    // Leading ASR characters that may be skipped at zero cost (Wasl / CTC
+    // jitter). Capped: an unlimited free start silently swallows a whole
+    // mispronounced word and still commits the target green, which is how
+    // real errors used to pass untracked. Lookahead (skip) matching passes a
+    // larger limit because the skipped word's attempted pronunciation must
+    // be consumed before the correctly-read next word can align.
+    int freeStartLimit = 2,
   }) {
     final int m = asrText.length;
     final int n = refEnd - refStart;
@@ -278,9 +285,13 @@ class QuranDictationMatcher {
       bt[j] = 1; // delete
     }
 
-    // Column 0: FREE START (skip leading ASR noise characters at zero cost)
+    // Column 0: CAPPED FREE START (skip up to [freeStartLimit] leading ASR
+    // noise characters at zero cost; beyond that each extra character pays
+    // the insertion cost so garbage cannot free-pass a word green).
     for (int i = 1; i <= m; i++) {
-      dp[i * stride] = 0.0;
+      dp[i * stride] = i <= freeStartLimit
+          ? 0.0
+          : (i - freeStartLimit) * config.standardInsertionCost;
       bt[i * stride] = 2; // free insert
     }
 

@@ -440,11 +440,15 @@ class AppState extends ChangeNotifier {
   }
 
   // ── Tracker Configuration ──────────────────────────────────────────────────
-  // Tajweed and Dictation modes use standard normal calibration with auto-reanchor enabled (stall threshold: 50).
+  // Tajweed and Dictation modes use standard normal calibration with
+  // auto-reanchor enabled. Stall threshold 36 phonemes (~5-6 words): the old
+  // value of 100 meant a desync (error, skip, or reread) had to accumulate
+  // ~15 words of unmatched speech before recovery even attempted, which
+  // read as "it doesn't track me".
   TrackerConfig _trackerConfig = TrackerConfig.normal(
     enableEarlyMatching: true,
     enableAutoReanchor: true,
-    reanchorStallThreshold: 100,
+    reanchorStallThreshold: 36,
   );
   TrackerConfig get trackerConfig => _trackerConfig;
 
