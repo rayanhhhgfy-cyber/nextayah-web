@@ -7,7 +7,10 @@
     "start_url": "./?source=pwa",
     "scope": "./",
     "display": "standalone",
-    "display_override": ["standalone", "window-controls-overlay"],
+    "display_override": [
+        "standalone",
+        "window-controls-overlay"
+    ],
     "background_color": "#fdfaf6",
     "theme_color": "#059669",
     "description": "تتبع تلاوة القرآن الكريم على جهازك؛ بعض الموارد تتطلب التنزيل أو الاتصال بالإنترنت.",
@@ -37,6 +40,32 @@
             "sizes": "512x512",
             "type": "image/png",
             "purpose": "maskable"
+        }
+    ],
+    "categories": [
+        "education",
+        "books"
+    ],
+    "screenshots": [
+        {
+            "src": "maglis-preview.png",
+            "sizes": "1200x630",
+            "type": "image/png",
+            "form_factor": "wide",
+            "label": "Recite Quran"
+        }
+    ],
+    "shortcuts": [
+        {
+            "name": "اتلو القرآن",
+            "short_name": "اتلو",
+            "url": "./?source=shortcut",
+            "icons": [
+                {
+                    "src": "icons/Icon-192.png",
+                    "sizes": "192x192"
+                }
+            ]
         }
     ]
 }

@@ -1,31 +1,34 @@
 <!DOCTYPE html>
-<html>
+<html lang="ar" dir="rtl">
 
 <head>
   <base href="/">
   <meta charset="UTF-8">
   <meta name="viewport"
-    content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="تتبع تلاوة القرآن الكريم على جهازك؛ بعض الموارد تتطلب التنزيل أو الاتصال بالإنترنت.">
-  <meta name="theme-color" content="#059669">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fdfaf6">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#071a14">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="light dark">
 
   <!-- Mobile / iOS meta & icons -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="اتلو القران">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 
   <!-- Open Graph / Facebook / WhatsApp -->
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://natlu.pages.dev/">
+  <meta property="og:url" content="https://nextayah-web-rcpe.vercel.app/">
   <meta property="og:site_name" content="Natlu — Recite Quran">
   <meta property="og:title" content="Natlu Web — Real-Time Quran Recitation Tracker">
   <meta property="og:description"
     content="Recite Quran directly in your browser with real-time word tracking, acoustic Tajweed checking, and hands-free voice search. 100% on-device and free.">
-  <meta property="og:image" content="https://natlu.pages.dev/maglis-preview.png">
-  <meta property="og:image:secure_url" content="https://natlu.pages.dev/maglis-preview.png">
+  <meta property="og:image" content="https://nextayah-web-rcpe.vercel.app/maglis-preview.png">
+  <meta property="og:image:secure_url" content="https://nextayah-web-rcpe.vercel.app/maglis-preview.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -35,8 +38,8 @@
   <meta name="twitter:title" content="Natlu Web — Real-Time Quran Recitation Tracker">
   <meta name="twitter:description"
     content="Recite Quran directly in your browser with real-time word tracking, acoustic Tajweed checking, and hands-free voice search. 100% on-device and free.">
-  <meta name="twitter:image" content="https://natlu.pages.dev/maglis-preview.png">
-  <link rel="image_src" href="https://natlu.pages.dev/maglis-preview.png">
+  <meta name="twitter:image" content="https://nextayah-web-rcpe.vercel.app/maglis-preview.png">
+  <link rel="image_src" href="https://nextayah-web-rcpe.vercel.app/maglis-preview.png">
 
   <!-- Favicons -->
   <link rel="icon" type="image/png" href="icons/favicon.png?v=quran" />
@@ -138,6 +141,31 @@
       cursor: pointer;
       padding: 0.25rem;
     }
+
+    /* ===== Native-app shell (frontend only) ===== */
+    :root{--paper:#fdfaf6;--pine:#064e3b;--emerald:#059669;--gold:#b8912f;--ink:#14231d;--muted:#5b6b62}
+    @media (prefers-color-scheme:dark){:root{--paper:#071a14;--ink:#eef5f0;--muted:#9db4a8}}
+    html,body{height:100dvh;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+    body{position:fixed;inset:0;background:var(--paper);color:var(--ink);font-family:Cairo,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+    body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cg fill='none' stroke='%23059669' stroke-width='1'%3E%3Cpath d='M48 8l9 22 22-9-9 22 22 9-22 9 9 22-22-9-9 22-9-22-22 9 9-22-22-9 22-9-9-22 22 9z'/%3E%3Ccircle cx='48' cy='48' r='7'/%3E%3C/g%3E%3C/svg%3E");background-size:96px}
+    #app-splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(120% 90% at 50% 0%,color-mix(in srgb,var(--emerald) 14%,var(--paper)),var(--paper) 62%);transition:opacity .55s ease,visibility .55s;padding:env(safe-area-inset-top) 24px calc(env(safe-area-inset-bottom) + 28px)}
+    #app-splash.done{opacity:0;visibility:hidden;pointer-events:none}
+    .splash-icon{width:92px;height:92px;border-radius:24px;box-shadow:0 18px 40px -14px rgba(6,78,59,.45);outline:1px solid color-mix(in srgb,var(--gold) 55%,transparent);outline-offset:5px}
+    .splash-title{font-size:44px;font-weight:800;line-height:1.15;color:var(--pine);margin-top:8px}
+    @media (prefers-color-scheme:dark){.splash-title{color:#d9efe3}}
+    .splash-sub{font-size:15px;font-weight:600;letter-spacing:.14em;color:var(--muted);direction:ltr}
+    .splash-rule{width:54px;height:2px;background:var(--gold);border-radius:2px}
+    .splash-bar{width:min(220px,60vw);height:4px;border-radius:99px;background:color-mix(in srgb,var(--emerald) 18%,transparent);overflow:hidden;margin-top:10px}
+    .splash-bar i{display:block;height:100%;width:42%;border-radius:99px;background:linear-gradient(90deg,var(--emerald),var(--gold));animation:splash-slide 1.25s ease-in-out infinite}
+    @keyframes splash-slide{0%{transform:translateX(150%)}100%{transform:translateX(-260%)}}
+    .splash-credit{position:absolute;bottom:calc(env(safe-area-inset-bottom) + 18px);font-size:12px;color:var(--muted);direction:ltr;letter-spacing:.02em}
+    #made-by{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 3px);z-index:9000;font-size:11px;line-height:1.4;color:var(--muted);background:color-mix(in srgb,var(--paper) 72%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:1px 10px;border-radius:99px;pointer-events:none;direction:ltr;white-space:nowrap;opacity:.85}
+    .pwa-banner{bottom:calc(env(safe-area-inset-bottom) + 1.25rem);background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);border:1px solid color-mix(in srgb,var(--emerald) 22%,transparent);box-shadow:0 22px 48px -18px rgba(6,78,59,.38);border-radius:20px;font-family:Cairo,system-ui,sans-serif}
+    .pwa-title-ar{color:var(--ink)} .pwa-subtitle{color:var(--muted)}
+    .pwa-btn{border-radius:99px;padding:.5rem 1.05rem;box-shadow:0 8px 18px -8px rgba(5,150,105,.7)}
+    .pwa-btn:active{transform:scale(.96)} .pwa-close-btn{min-width:36px;min-height:36px}
+    button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+    @media (prefers-reduced-motion:reduce){.splash-bar i{animation:none;width:100%}#app-splash{transition:none}}
   </style>
 
   <script>
@@ -304,6 +332,23 @@
 </head>
 
 <body>
+  <!-- Loading splash (frontend shell) -->
+  <div id="app-splash" role="status" aria-label="Loading Recite Quran">
+    <img class="splash-icon" src="icons/Icon-512.png" alt="">
+    <div class="splash-title">اتلو القرآن</div>
+    <div class="splash-rule"></div>
+    <div class="splash-sub">RECITE QURAN</div>
+    <div class="splash-bar"><i></i></div>
+    <div class="splash-credit">Made by Rayyan Aljamal</div>
+  </div>
+  <div id="made-by">Made by Rayyan Aljamal</div>
+  <script>
+    (function(){var done=false;function hide(){if(done)return;done=true;var el=document.getElementById('app-splash');if(el){el.classList.add('done');setTimeout(function(){el.remove()},700);}}
+    window.addEventListener('flutter-first-frame',hide);
+    window.hideAppSplash=hide;
+    setTimeout(hide,14000);})();
+  </script>
+
   <!-- Chromium / Android PWA Install Banner -->
   <div id="pwa-install-banner" class="pwa-banner" style="display: none;">
     <div class="pwa-banner-content">
