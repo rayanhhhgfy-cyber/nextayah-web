@@ -1113,7 +1113,31 @@ class _MushafViewState extends State<MushafView>
     if (_isLoading) {
       return ColoredBox(
         color: c.surface,
-        child: const SizedBox.expand(),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.4,
+                  color: c.primary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'اتلو القرآن',
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: c.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
       );
     }
 
@@ -1129,9 +1153,9 @@ class _MushafViewState extends State<MushafView>
         widget.isRecording || MaglisController.instance.inSession;
 
     final double pageLabelBottom =
-        isSessionActive ? (safeBottom + 27.0) : (safeBottom + 60.0);
+        isSessionActive ? (safeBottom + 30.0) : (safeBottom + 74.0);
 
-    final double bottomPadding = safeBottom + 74.0;
+    final double bottomPadding = safeBottom + 90.0;
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -1216,16 +1240,28 @@ class _MushafViewState extends State<MushafView>
                         builder: (context, currentPage, _) {
                           final int page =
                               currentPage > 0 ? currentPage : _currentPage;
-                          return Text(
-                            QuranTypography.toArabicDigits(page),
-                            textDirection: TextDirection.rtl,
-                            textScaler: TextScaler.noScaling,
-                            style: TextStyle(
-                              fontFamily: 'cairo',
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: c.textSecondary,
-                              height: 1.0,
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: c.glassSurface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: c.gold.withValues(alpha: 0.45),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              QuranTypography.toArabicDigits(page),
+                              textDirection: TextDirection.rtl,
+                              textScaler: TextScaler.noScaling,
+                              style: TextStyle(
+                                fontFamily: 'cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: c.textSecondary,
+                                height: 1.0,
+                              ),
                             ),
                           );
                         },
@@ -1411,6 +1447,7 @@ class _MushafPageItemState extends State<_MushafPageItem> {
                     ),
                   ),
           ),
+        const _MushafPageFrame(),
         const _PageGutterShadow(isLeftEdge: true),
         const _PageGutterShadow(isLeftEdge: false),
       ],
@@ -1503,4 +1540,75 @@ class _PageGutterShadow extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Decorative mushaf page frame: double hairline border with corner
+/// diamonds, drawn above the page but fully pointer-transparent so word
+/// taps and recitation highlights are untouched.
+class _MushafPageFrame extends StatelessWidget {
+  const _MushafPageFrame();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppState.instance.colors;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: CustomPaint(
+          painter: _MushafPageFramePainter(
+            gold: c.gold,
+            primary: c.primary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MushafPageFramePainter extends CustomPainter {
+  final Color gold;
+  final Color primary;
+  const _MushafPageFramePainter({required this.gold, required this.primary});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width < 120 || size.height < 200) return;
+    final outer = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..color = gold.withValues(alpha: 0.38);
+    final inner = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7
+      ..color = primary.withValues(alpha: 0.20);
+    final r1 = RRect.fromRectAndRadius(
+      Rect.fromLTWH(7, 7, size.width - 14, size.height - 14),
+      const Radius.circular(14),
+    );
+    final r2 = RRect.fromRectAndRadius(
+      Rect.fromLTWH(12, 12, size.width - 24, size.height - 24),
+      const Radius.circular(10),
+    );
+    canvas.drawRRect(r1, outer);
+    canvas.drawRRect(r2, inner);
+    final diamond = Paint()..color = gold.withValues(alpha: 0.65);
+    for (final corner in [
+      const Offset(7, 7),
+      Offset(size.width - 7, 7),
+      Offset(7, size.height - 7),
+      Offset(size.width - 7, size.height - 7),
+    ]) {
+      final path = Path()
+        ..moveTo(corner.dx, corner.dy - 4)
+        ..lineTo(corner.dx + 4, corner.dy)
+        ..lineTo(corner.dx, corner.dy + 4)
+        ..lineTo(corner.dx - 4, corner.dy)
+        ..close();
+      canvas.drawPath(path, diamond);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MushafPageFramePainter old) =>
+      old.gold != gold || old.primary != primary;
 }

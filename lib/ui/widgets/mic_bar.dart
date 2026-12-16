@@ -83,18 +83,18 @@ class BottomActionBar extends StatelessWidget {
             final double maxW = constraints.maxWidth;
             final bool isNarrow = maxW < 360.0;
 
-            final double dockHeight = isNarrow ? 46.0 : 48.0;
-            const double dockRadius = 14.0;
+            final double dockHeight = isNarrow ? 54.0 : 58.0;
+            const double dockRadius = 20.0;
             const double hPad = 6.0;
             const double borderW = 1.1;
             const double rightTuck = 4.0;
-            final double btnHeight = isNarrow ? 36.0 : 38.0;
+            final double btnHeight = isNarrow ? 42.0 : 46.0;
 
-            const double protrusion = 4.5;
+            const double protrusion = 7.0;
             final double recHeight = dockHeight + (protrusion * 2.0);
-            final double micWidth = isNarrow ? 58.0 : 64.0;
+            final double micWidth = isNarrow ? 64.0 : 72.0;
 
-            final double stdBtnWidth = isNarrow ? 38.0 : 42.0;
+            final double stdBtnWidth = isNarrow ? 42.0 : 46.0;
             final double gap = isNarrow ? 5.0 : 6.0;
             final double maglisGap = isNarrow ? 4.0 : 5.0;
 
@@ -129,7 +129,7 @@ class BottomActionBar extends StatelessWidget {
             const double minMaglisActionWidth = 145.0;
 
             final Color pillBg =
-                isDark ? const Color(0xF40F151D) : const Color(0xFAFFFFFF);
+                isDark ? const Color(0xE60B1220) : const Color(0xF2FFFEFA);
             final Color pillBorder = isRecording
                 ? const Color(0xFFF43F5E)
                     .withValues(alpha: isDark ? 0.45 : 0.35)
@@ -176,8 +176,8 @@ class BottomActionBar extends StatelessWidget {
                                   : Colors.black.withValues(
                                       alpha: isDark ? 0.40 : 0.08,
                                     ),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
+                              blurRadius: 24,
+                              offset: const Offset(0, 8),
                             ),
                           ],
                         ),
@@ -478,15 +478,15 @@ class BottomActionBar extends StatelessWidget {
         width: width,
         height: height,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14.0),
+          borderRadius: BorderRadius.circular(19.0),
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: gradient,
           ),
           border: Border.all(
-            color: Colors.white.withValues(alpha: isDark ? 0.40 : 0.65),
-            width: 1.3,
+            color: const Color(0xFFC9A227).withValues(alpha: isDark ? 0.55 : 0.45),
+            width: 1.4,
           ),
           boxShadow: [
             BoxShadow(
@@ -601,7 +601,7 @@ class BottomActionBar extends StatelessWidget {
               height: height,
               decoration: BoxDecoration(
                 color: _btnBg(isDark, isActive: isActive),
-                borderRadius: BorderRadius.circular(10.0),
+                borderRadius: BorderRadius.circular(15.0),
                 border: Border.all(
                   color: _btnBorder(isDark, isActive: isActive),
                   width: isActive ? 1.2 : 1.0,

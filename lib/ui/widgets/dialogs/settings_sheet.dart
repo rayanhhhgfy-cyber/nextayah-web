@@ -672,6 +672,19 @@ class SettingsSheet extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(height: 14),
+              Center(
+                child: Text(
+                  'Made by Rayyan Aljamal',
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(
+                    color: c.textSecondary.withValues(alpha: 0.75),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
               const SizedBox(height: 8),
             ],
           ),
