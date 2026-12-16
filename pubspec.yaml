@@ -1,0 +1,86 @@
+name: the_great_quran
+description: "The Great Quran — Real-time recitation tracker"
+publish_to: 'none'
+version: 1.2.0+24
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  recite_quran:
+    path: packages/recite_quran
+  qvp_flutter:
+    path: packages/qvp_flutter
+  url_launcher: ^6.3.2
+
+  audio_session: ^0.2.4
+  audio_service: ^0.18.19
+  flutter_displaymode: ^0.7.0
+  http: ^1.2.2
+  in_app_update: ^5.0.0
+  path_provider: ^2.1.5
+  permission_handler: ^13.0.1
+  record: ^7.1.1
+  shared_preferences: ^2.2.0
+  super_sliver_list: ^0.4.1
+  archive: ^4.0.0
+  just_audio: ^0.10.6
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_windows_video: ^1.0.11
+  flutter_webrtc: ^1.6.3
+  web_socket_channel: ^3.0.1
+  crypto: ^3.0.5
+  cryptography: ^2.7.0
+  bip340: ^0.3.1
+  connectivity_plus: ^7.3.2
+  app_links: ^7.2.2
+  share_plus: ^13.3.1
+
+# PINNED, do not loosen without testing an iOS archive.
+# sherpa_onnx_ios 1.13.6 renamed the bundle to sherpa-onnx.xcframework but left
+# the framework inside it called SherpaOnnxC.framework. CocoaPods derives the
+# linker flag from the bundle name, so it emits `-framework "sherpa-onnx"` and
+# the archive dies with "Framework 'sherpa-onnx' not found". 1.13.5 ships
+# SherpaOnnxC.xcframework, where the two names agree.
+dependency_overrides:
+  sherpa_onnx: 1.13.5
+  sherpa_onnx_ios: 1.13.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/icon/app_icon.png
+    - assets/pages.tar.xz
+    - assets/audio_timings/husary/
+
+
+  fonts:
+    - family: HafsSmart
+      fonts:
+        - asset: assets/fonts/HafsSmart_08.ttf
+    - family: cairo
+      fonts:
+        - asset: assets/fonts/Cairo-Regular.ttf
+        - asset: assets/fonts/Cairo-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Cairo-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Cairo-Bold.ttf
+          weight: 700
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  # The 2048x2048 source is RGBA, and App Store icons must be opaque -- an alpha
+  # channel is an automatic upload rejection. Flatten it for iOS only.
+  remove_alpha_ios: true
+  image_path: "assets/icon/app_icon.png"
