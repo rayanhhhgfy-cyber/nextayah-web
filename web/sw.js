@@ -1,7 +1,7 @@
 // Service Worker for Recite Quran (اتلو القران)
 // Provides best-effort static/dynamic caching and Cross-Origin Isolation (COOP/COEP).
 
-const CACHE_NAME = 'recite-quran-pwa-v34-repeat-pause';
+const CACHE_NAME = 'recite-quran-pwa-v24-1797481658';
 const PERMANENT_CACHE_NAME = 'recite-quran-permanent-assets';
 
 const STATIC_PRECACHE = [

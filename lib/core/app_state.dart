@@ -134,8 +134,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// Experimental: automatically follow sufficiently distinct live matches.
-  /// Off by default until broader recorded-recitation validation is complete.
-  final ValueNotifier<bool> liveSurahFollowNotifier = ValueNotifier(false);
+  /// On by default (all options toggles default on).
+  final ValueNotifier<bool> liveSurahFollowNotifier = ValueNotifier(true);
 
   Future<void> setLiveSurahFollow(bool enabled) async {
     liveSurahFollowNotifier.value = enabled;
@@ -144,7 +144,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// Uncalibrated pause hint. A correct recitation can be flagged.
-  final ValueNotifier<bool> pauseReviewNotifier = ValueNotifier(false);
+  /// On by default (all options toggles default on).
+  final ValueNotifier<bool> pauseReviewNotifier = ValueNotifier(true);
 
   Future<void> setPauseReview(bool enabled) async {
     pauseReviewNotifier.value = enabled;
@@ -152,8 +153,8 @@ class AppState extends ChangeNotifier {
     await prefs.setBool('experimental_pause_review', enabled);
   }
 
-  /// Optional, tentative correction cue. Off by default to avoid interruption.
-  final ValueNotifier<bool> correctionSoundNotifier = ValueNotifier(false);
+  /// Tentative correction cue. On by default (all options toggles default on).
+  final ValueNotifier<bool> correctionSoundNotifier = ValueNotifier(true);
 
   Future<void> setCorrectionSound(bool enabled) async {
     correctionSoundNotifier.value = enabled;
@@ -831,10 +832,22 @@ class AppState extends ChangeNotifier {
         _theme =
             brightness == Brightness.dark ? AppTheme.black : AppTheme.white;
       }
+      // One-time migration: every options toggle defaults ON, including
+      // for existing installs that stored the old off defaults. Runs
+      // once; afterwards the user's own choices are respected.
+      // Non-toggle preferences (position, theme, font, ...) are untouched.
+      if (!(prefs.getBool('options_toggles_default_on_v1') ?? false)) {
+        await prefs.setBool('experimental_live_surah_follow', true);
+        await prefs.setBool('experimental_pause_review', true);
+        await prefs.setBool('correction_sound', true);
+        await prefs.setBool('options_toggles_default_on_v1', true);
+      }
       liveSurahFollowNotifier.value =
-          prefs.getBool('experimental_live_surah_follow') ?? false;
-      pauseReviewNotifier.value = prefs.getBool('experimental_pause_review') ?? false;
-      correctionSoundNotifier.value = prefs.getBool('correction_sound') ?? false;
+          prefs.getBool('experimental_live_surah_follow') ?? true;
+      pauseReviewNotifier.value =
+          prefs.getBool('experimental_pause_review') ?? true;
+      correctionSoundNotifier.value =
+          prefs.getBool('correction_sound') ?? true;
       isBlurMode = prefs.getBool('blurMode') ?? false;
       blurModeNotifier.value = isBlurMode;
       isTajweedColoring = prefs.getBool('tajweedColoring') ?? false;

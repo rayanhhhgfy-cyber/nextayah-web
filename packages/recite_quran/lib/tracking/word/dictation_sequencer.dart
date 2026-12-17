@@ -225,11 +225,18 @@ class DictationSequencer {
 
       bool matched = false;
       bool waitingForPartial = false;
+      bool waitingForConfirmation = false;
 
-      // Outer loop: how many words to SKIP (0 = no skip, 1 = skip W, etc.)
+      // Outer loop: how many words to SKIP (0 = no skip, 1 = skip W, etc.).
+      // Skips beyond the configured lookahead (a dropped ayah segment)
+      // are allowed only with a strong match confirmed by the following
+      // word, so a whole skipped segment flags red instead of stalling
+      // into a silent re-anchor, while mutashabihat (repeated/similar
+      // verses) cannot pull the cursor ahead on a refrain alone.
+      final int effectiveMaxSkip = max(config.maxSkipWords, 6);
       for (
         int skip = 0;
-        skip <= config.maxSkipWords && targetWordCursor + skip < wordCount;
+        skip <= effectiveMaxSkip && targetWordCursor + skip < wordCount;
         skip++
       ) {
         final int startW = targetWordCursor + skip;
@@ -275,14 +282,33 @@ class DictationSequencer {
                 continue; // Reject this merge and try another combination
               }
 
+              // Mutashabihat / long-skip guard: a jump over several
+              // words, or onto a word whose text repeats nearby (a
+              // refrain), needs a strong match plus following-word
+              // confirmation before the cursor may commit past the
+              // boundary. Without confirmation yet, wait for more
+              // speech instead of jumping on ambiguous wording.
+              if (skip > 0 &&
+                  _skipNeedsConfirmation(skip, startW) &&
+                  !_skipConfirmed(result, endW, unconsumed, unconsumedTs)) {
+                waitingForConfirmation = true;
+                break;
+              }
+
               // 1. Mark skipped words RED
               for (int s = 0; s < skip; s++) {
                 _commitRed(targetWordCursor + s, startW);
               }
-              // 2. Mark the matched (or merged) words GREEN
+              // 2. Commit the matched (or merged) words with a verdict:
+              // a word that only matched with real consonant errors, or
+              // after a whole extra inserted word, flags RED instead of
+              // passing green inside the acceptance threshold.
               for (int m = 0; m < merge; m++) {
                 final w = startW + m;
-                _commitGreen(w, result, unconsumed, unconsumedTs);
+                _commitVerdict(w, result, unconsumed, unconsumedTs,
+                    insertedSpeech: skip == 0 && m == 0
+                        ? result.leadingSkipped
+                        : 0);
               }
 
               asrCharAnchor += result.tokensConsumed;
@@ -328,7 +354,7 @@ class DictationSequencer {
           }
         }
 
-        if (matched || waitingForPartial) break;
+        if (matched || waitingForPartial || waitingForConfirmation) break;
       }
 
       if (!matched) {
@@ -453,6 +479,11 @@ class DictationSequencer {
     }
 
     if (bestWord == null) return false;
+    // Mutashabihat: a far rewind (e.g. to an earlier refrain) needs
+    // longer confirmed context than a near ayah restart.
+    if (targetWordCursor - bestWord > 16 && unconsumed.length < 14) {
+      return false;
+    }
     final int target = bestWord;
     debugLog(
       '⏪ [REREAD] Rewinding cursor $targetWordCursor -> $target '
@@ -525,26 +556,46 @@ class DictationSequencer {
     }
     if (candidateWords.isEmpty) return null;
 
-    // Sort primarily by edit distance.
-    // If edit distances are tied, prioritize forward progression (w > targetWordCursor)
-    // and proximity to the current cursor.
+    // Mutashabihat protection, nearest plausible position first: a
+    // candidate near the cursor whose distance is only slightly worse
+    // than a far candidate (typically a later refrain occurrence) wins.
+    // The tracker must not jump ahead to a similar ayah while the
+    // reciter is plausibly still at the earlier one.
     candidateWords.sort((a, b) {
+      final int da = (a.wordIndex - targetWordCursor).abs();
+      final int db = (b.wordIndex - targetWordCursor).abs();
+      final bool aNear = da <= 8;
+      final bool bNear = db <= 8;
+      if (aNear != bNear) {
+        final near = aNear ? a : b;
+        final far = aNear ? b : a;
+        if (near.dist <= far.dist + 3) return aNear ? -1 : 1;
+      }
       if (a.dist != b.dist) return a.dist.compareTo(b.dist);
       final bool aForward = a.wordIndex > targetWordCursor;
       final bool bForward = b.wordIndex > targetWordCursor;
       if (aForward != bForward) return aForward ? -1 : 1;
-      return (a.wordIndex - targetWordCursor)
-          .abs()
-          .compareTo((b.wordIndex - targetWordCursor).abs());
+      return da.compareTo(db);
     });
     final best = candidateWords[0];
 
     // Anti-Ambiguity / Mutashabihat Guard:
     // If there is another candidate at a distant verse (> 2 words apart) with a close
-    // edit distance (< 3), it is an ambiguous refrain/verse. Suppress the jump!
+    // edit distance, it is an ambiguous refrain/verse. Suppress the jump
+    // until longer following context disambiguates it. Far jumps need a
+    // wider margin and a longer query than near recoveries.
+    final bool farJump = (best.wordIndex - targetWordCursor).abs() > 10;
+    if (farJump && qLen < 30) {
+      debugLog(
+        '⚠️ [RE-ANCHOR MUTASHABIHAT] Suppressed far jump to word ${best.wordIndex} on short query ($qLen)',
+      );
+      return null;
+    }
+    final int margin = farJump ? 5 : 3;
     for (int i = 1; i < candidateWords.length; i++) {
       final c = candidateWords[i];
-      if ((c.wordIndex - best.wordIndex).abs() > 2 && (c.dist - best.dist) < 3) {
+      if ((c.wordIndex - best.wordIndex).abs() > 2 &&
+          (c.dist - best.dist) < margin) {
         debugLog(
           '⚠️ [RE-ANCHOR AMBIGUITY] Suppressed jump between word ${best.wordIndex} (dist ${best.dist}) and ${c.wordIndex} (dist ${c.dist})',
         );
@@ -593,16 +644,49 @@ class DictationSequencer {
 
     if (result == null) return;
 
+    // A far backward jump is far more likely a refrain/similar-verse
+    // confusion than a genuine reread (near rereads are handled by the
+    // reread rewind with strict confirmation). Refuse it.
+    if (result.wordIndex < targetWordCursor - 12) {
+      debugLog(
+        '⚠️ [RE-ANCHOR MUTASHABIHAT] Suppressed far backward jump $targetWordCursor -> ${result.wordIndex}',
+      );
+      return;
+    }
+
     debugLog(
       '⚓ [AUTO RE-ANCHOR] Stalled at word $targetWordCursor -> Re-anchoring to word ${result.wordIndex} (dist: ${result.dist}, offset: ${result.probeOffset})',
     );
 
     asrCharAnchor += result.probeOffset;
+    final int oldCursor = targetWordCursor;
     targetWordCursor = result.wordIndex;
     _pendingTail = null;
     lastMatchedPhoneme = null;
-    committedGreenWords.removeWhere((w) => w >= targetWordCursor);
-    committedRedWords.removeWhere((w) => w >= targetWordCursor);
+    if (targetWordCursor > oldCursor) {
+      // Words jumped over were skipped or misrecited: flag them red
+      // instead of silently following the divergence.
+      for (int w = oldCursor; w < targetWordCursor; w++) {
+        _commitRed(w, targetWordCursor);
+      }
+    } else {
+      // Backward recovery: clear verdicts from the new position on.
+      final committed = <int>{
+        ...committedGreenWords.where((w) => w >= targetWordCursor),
+        ...committedRedWords.where((w) => w >= targetWordCursor),
+      }.toList()
+        ..sort((a, b) => b.compareTo(a));
+      for (final w in committed) {
+        onEvent(WordMatchedEvent(
+          wordId: w,
+          surahNumber: currentSurahNumber,
+          cleanAsr: '',
+          isNeutral: true,
+        ).toMap());
+      }
+      committedGreenWords.removeWhere((w) => w >= targetWordCursor);
+      committedRedWords.removeWhere((w) => w >= targetWordCursor);
+    }
   }
   // ─────────────────────────────────────────────────────────────────────────────
   // [AUTO RE-ANCHORING - RECOVERY HELPER: END]
@@ -611,6 +695,133 @@ class DictationSequencer {
   // ─────────────────────────────────────────────────────────────────────────────
   // Commit Helpers
   // ─────────────────────────────────────────────────────────────────────────────
+
+  /// Whether a skip jump needs following-word confirmation: long jumps
+  /// (dropped ayah segment) and jumps onto a word whose exact text
+  /// repeats nearby (mutashabihat refrain) are ambiguous on one word.
+  bool _skipNeedsConfirmation(int skip, int startW) {
+    if (skip > config.maxSkipWords) return true;
+    final text = _getWordReference(startW);
+    if (text.length < 4) return false;
+    final from = max(0, targetWordCursor - 4);
+    final to = min(_wordCount, startW + 25);
+    for (int w = from; w < to; w++) {
+      if (w != startW && _getWordReference(w) == text) return true;
+    }
+    return false;
+  }
+
+  /// Strong match + the following word also matches the remaining
+  /// speech (or a long near-exact match with nothing after it yet).
+  bool _skipConfirmed(WordMatchResult result, int endW, String unconsumed,
+      List<double> unconsumedTs) {
+    if (result.pathCost > 0.15) return false;
+    final consumed = min(result.tokensConsumed, unconsumed.length);
+    final rest = unconsumed.substring(consumed);
+    final refLen = wordBoundaries[endW + 1] - wordBoundaries[endW];
+    if (rest.isEmpty) {
+      return refLen >= 7 && result.pathCost <= 0.08;
+    }
+    // Speech remains but there is no following word to confirm with:
+    // a scattered-letter false match at the surah end must not commit.
+    if (endW + 1 >= _wordCount) return false;
+    final tsRest = unconsumedTs.length > consumed
+        ? unconsumedTs.sublist(consumed)
+        : const <double>[];
+    final confirm = _matcher.matchWord(
+      asrText: rest,
+      asrTimestamps: tsRest,
+      fullPhonemes: fullPhonemes,
+      refStart: wordBoundaries[endW + 1],
+      refEnd: wordBoundaries[endW + 2],
+      config: config,
+      isTajweed: isTajweed,
+    );
+    if (confirm == null) return false;
+    if (confirm.isPartial) return result.pathCost <= 0.08;
+    return confirm.pathCost <= 0.20 && confirm.leadingSkipped <= 2;
+  }
+
+  /// Per-word mistake verdict from the alignment trace. The acceptance
+  /// threshold alone let words with real substituted/deleted consonants
+  /// pass green; here a hard consonant error (not tashkeel, not a known
+  /// acoustic confusion, not a discounted repeat/hamza) flags the word
+  /// red while still advancing, so mistakes surface promptly without
+  /// stalling tracking. Extra inserted speech before the word
+  /// ([insertedSpeech] phonemes) likewise flags it.
+  bool _isMistakeVerdict(int w, WordMatchResult result, String slicedAsr,
+      int insertedSpeech) {
+    if (insertedSpeech >= 5) return true;
+    final refStart = wordBoundaries[w];
+    final refEnd = wordBoundaries[w + 1];
+    final refLen = max(1, refEnd - refStart);
+    int hardErrors = 0;
+    double wordCost = 0.0;
+    for (final align in result.trace) {
+      if (align.refIdx < refStart || align.refIdx >= refEnd) continue;
+      final refCode = fullPhonemes.codeUnitAt(align.refIdx);
+      if (align.opType == 'replace' &&
+          align.predIdx >= 0 &&
+          align.predIdx < slicedAsr.length) {
+        final asrCode = slicedAsr.codeUnitAt(align.predIdx);
+        final cost = PhoneticCostEngine.getSubstitutionCost(
+            asrCode, refCode, config.acousticConfusionCost);
+        wordCost += cost;
+        if (cost >= 1.0 &&
+            !PhoneticCostEngine.isTashkeel(asrCode) &&
+            !PhoneticCostEngine.isTashkeel(refCode)) {
+          hardErrors++;
+        }
+      } else if (align.opType == 'delete') {
+        final cost = PhoneticCostEngine.getDeletionCost(
+            fullPhonemes, align.refIdx,
+            config.standardDeletionCost, config.acousticConfusionCost);
+        wordCost += cost;
+        if (cost >= 1.0 && !PhoneticCostEngine.isTashkeel(refCode)) {
+          hardErrors++;
+        }
+      }
+    }
+    final norm = wordCost / refLen;
+    if (hardErrors >= 2) return true;
+    if (hardErrors >= 1 && norm >= 0.12) return true;
+    return norm > 0.22;
+  }
+
+  void _commitVerdict(
+    int w,
+    WordMatchResult result,
+    String slicedAsr,
+    List<double> slicedTs, {
+    int insertedSpeech = 0,
+  }) {
+    if (_isMistakeVerdict(w, result, slicedAsr, insertedSpeech)) {
+      if (committedRedWords.contains(w)) return;
+      committedRedWords.add(w);
+      committedGreenWords.remove(w);
+      debugLog(
+        '❌ [RED-MISTAKE] Word $w (Ref: "${_getWordReference(w)}") '
+        '-> ASR: "${result.cleanAsr}" (cost=${result.pathCost.toStringAsFixed(2)}, '
+        'inserted=$insertedSpeech)',
+      );
+      onEvent(
+        WordMatchedEvent(
+          wordId: w,
+          surahNumber: currentSurahNumber,
+          score: max(0.0, 1.0 - result.pathCost),
+          cleanAsr: result.cleanAsr,
+          isRed: true,
+          isNeutral: false,
+        ).toMap(),
+      );
+      if (w + 1 < wordBoundaries.length &&
+          wordBoundaries[w + 1] - 1 < fullPhonemes.length) {
+        lastMatchedPhoneme = fullPhonemes[wordBoundaries[w + 1] - 1];
+      }
+      return;
+    }
+    _commitGreen(w, result, slicedAsr, slicedTs);
+  }
 
   void _commitGreen(
     int w,

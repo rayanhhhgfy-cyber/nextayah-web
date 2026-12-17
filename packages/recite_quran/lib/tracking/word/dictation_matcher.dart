@@ -34,6 +34,12 @@ class WordMatchResult {
   /// Indicates if this is a partial match (word is still being spoken).
   final bool isPartial;
 
+  /// Leading ASR characters consumed without aligning to this word
+  /// (free-start skip). A large value on the current word means extra
+  /// inserted speech preceded it, which must surface as a mistake
+  /// instead of being silently absorbed.
+  final int leadingSkipped;
+
   const WordMatchResult({
     required this.pathCost,
     required this.tokensConsumed,
@@ -41,6 +47,7 @@ class WordMatchResult {
     required this.timestamps,
     required this.trace,
     this.isPartial = false,
+    this.leadingSkipped = 0,
   });
 }
 
@@ -468,8 +475,14 @@ class QuranDictationMatcher {
           isPartial = true;
         }
       }
-    } else if (bestI < 0) {
-      // ── 1. Prefix Match (For words that failed the full cost threshold) ──
+    } else if (bestI < 0 && m <= n + 3) {
+      // ── 1. Prefix Match (word still being spoken) ──
+      // Only plausible while the unconsumed speech could still be just
+      // this word, unfinished. Once substantially more speech than the
+      // word itself has arrived, the attempt is complete (and wrong):
+      // returning partial here used to stall tracking indefinitely on a
+      // correct prefix with a wrong completion, so the mistake was
+      // never flagged and following words were never reached.
       int minJ = n > 2 ? 2 : 1;
       int startI = max(1, m - 2);
       for (int i = startI; i <= m; i++) {
@@ -555,6 +568,8 @@ class QuranDictationMatcher {
       cleanAsr: asrText.substring(0, bestI),
       timestamps: ts.reversed.toList(),
       trace: rawTrace.reversed.toList(),
+      // Characters left unaligned at the head after traceback.
+      leadingSkipped: ci,
     );
   }
 }
