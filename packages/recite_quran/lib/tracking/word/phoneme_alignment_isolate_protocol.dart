@@ -52,6 +52,9 @@ sealed class IsolateCommand {
       case 'review_pause':
         return const ReviewPauseCommand();
 
+      case 'flush_pending':
+        return const FlushPendingCommand();
+
       case 'jump_to_word':
         return JumpToWordCommand(
           globalWordIndex: map['global_word_index'] as int? ?? 0,
@@ -146,6 +149,13 @@ class ReviewPauseCommand extends IsolateCommand {
   const ReviewPauseCommand();
   @override
   Map<String, dynamic> toMap() => {'command': 'review_pause'};
+}
+
+/// Finalize the pending frontier word verdict when recitation stops.
+class FlushPendingCommand extends IsolateCommand {
+  const FlushPendingCommand();
+  @override
+  Map<String, dynamic> toMap() => {'command': 'flush_pending'};
 }
 
 class JumpToWordCommand extends IsolateCommand {

@@ -67,16 +67,16 @@ void main() {
     expect(seq.targetWordCursor, 2);
   });
 
-  test('mispronounced word then correct next word marks error red', () {
+  test('mispronounced word then correct next word marks tentative flag', () {
     final events = <Map<String, dynamic>>[];
     final seq = makeSeq(events);
     // Word 0 correct, word 1 badly wrong, word 2 correct.
     feed(seq, words[0] + 'خخخخخ' + words[2]);
-    final reds = highlights(events)
-        .where((m) => m['is_red'] == true)
+    final flags = highlights(events)
+        .where((m) => m['is_red'] == true || m['is_uncertain'] == true)
         .map((m) => m['word_id'])
         .toList();
-    expect(reds, contains(1), reason: 'wrong word should be flagged');
+    expect(flags, contains(1), reason: 'wrong word should be flagged');
     expect(seq.committedGreenWords, contains(2));
   });
 

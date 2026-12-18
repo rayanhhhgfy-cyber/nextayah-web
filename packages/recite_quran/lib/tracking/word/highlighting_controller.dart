@@ -182,9 +182,9 @@ class HighlightingController extends ChangeNotifier {
     final surah = _targetSurah;
 
     if (event.isUncertain) {
-      if (_state == TrackerState.tracking) {
-        onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true);
-      }
+      // Also after finalize(): the stop-flush verdict for the last word
+      // arrives after the state leaves tracking and must still render.
+      onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true);
       return;
     }
     onUncertainWord?.call(surah, ayahNum, wordIdInAyah, false);
@@ -449,6 +449,8 @@ class HighlightingController extends ChangeNotifier {
   }
 
   void finalize() {
+    // Give the pending last word its verdict before stopping.
+    if (_isolateStarted) _alignmentIsolate.flushPending();
     _state = TrackerState.discovery;
     _engine.resetBuffer();
     _tokenProcessor.reset();

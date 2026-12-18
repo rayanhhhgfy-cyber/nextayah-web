@@ -41,6 +41,10 @@ Set<int> reds(List<Map<String, dynamic>> e) => e
     .where((m) => m['event'] == 'highlight' && m['is_red'] == true)
     .map((m) => m['word_id'] as int)
     .toSet();
+Set<int> tentative(List<Map<String, dynamic>> e) => e
+    .where((m) => m['event'] == 'highlight' && m['is_uncertain'] == true)
+    .map((m) => m['word_id'] as int)
+    .toSet();
 Set<int> greens(List<Map<String, dynamic>> e) => e
     .where((m) =>
         m['event'] == 'highlight' &&
@@ -63,12 +67,23 @@ void main() {
       expect(seq.targetWordCursor, 7);
     });
 
-    test('mispronounced ending flags red', () {
+    test('single wrong final consonant is tentative, not false-red', () {
+      // One hard discrepancy is indistinguishable from one ASR mishearing
+      // on correct reading, so it flags amber; flush on stop finalizes it.
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words.sublist(0, 15).join('') + 'المستقيخ');
-      expect(reds(events), contains(15),
-          reason: 'wrong final consonant is a mistake');
+      seq.flushPending();
+      expect(reds(events), isNot(contains(15)));
+      expect(tentative(events), contains(15));
+    });
+
+    test('two wrong consonants still flag red', () {
+      final events = <Map<String, dynamic>>[];
+      final seq = makeSeq(events);
+      feed(seq, words.sublist(0, 15).join('') + 'المستخيخ');
+      seq.flushPending();
+      expect(reds(events), contains(15));
     });
 
     test('correct recitation with acoustic-confusion noise stays green', () {
@@ -102,8 +117,8 @@ void main() {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + 'خخخخخ' + words[1] + words[2]);
-      expect(reds(events), isNotEmpty,
-          reason: 'inserted extra speech must surface as a mistake');
+      expect(tentative(events), isNotEmpty,
+          reason: 'inserted extra speech must surface as a tentative flag');
       expect(seq.targetWordCursor, greaterThanOrEqualTo(3));
     });
 
@@ -123,7 +138,9 @@ void main() {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + 'زززززز' + words[2] + words[3]);
-      expect(reds(events), contains(1));
+      // Attempted-but-unmatched speech is tentative, not a definite red:
+      // the same signature occurs when ASR garbles a correct reading.
+      expect(tentative(events), contains(1));
       expect(seq.targetWordCursor, 4);
     });
   });

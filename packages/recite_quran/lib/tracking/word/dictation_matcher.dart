@@ -123,17 +123,25 @@ class PhoneticCostEngine {
 
       // Consonant acoustic confusions
       case 0x062A: // ت
-        return refCode == 0x0637; // ط
+        return refCode == 0x0637 || refCode == 0x062B; // ط, ث
+      case 0x062B: // ث
+        return refCode == 0x0633; // س
       case 0x062C: // ج
-        return refCode == 0x0632; // ز
+        return refCode == 0x0632 || refCode == 0x0634; // ز, ش
+      case 0x062D: // ح
+        return refCode == 0x0647; // ه
       case 0x062E: // خ
         return refCode == 0x063A; // غ
       case 0x062F: // د
-        return refCode == 0x0636; // ض
+        return refCode == 0x0630 || refCode == 0x0636; // ذ, ض
       case 0x0630: // ذ
         return refCode == 0x0632 || refCode == 0x0638; // ز, ظ
       case 0x0633: // س
         return refCode == 0x0635; // ص
+      case 0x0636: // ض
+        return refCode == 0x0638; // ظ
+      case 0x0639: // ع
+        return refCode == 0x0621; // ء
       case 0x0642: // ق
         return refCode == 0x0643; // ك
       default:
@@ -166,7 +174,11 @@ class PhoneticCostEngine {
       return acousticConfusionCost;
     }
 
-    // STRICT HARAKAT PENALTY: (If it involves a Harakat but wasn't in the matrix above, it's a 1.0 error)
+    // Short-vowel quality is the least reliable ASR distinction: a wrong
+    // harakat alone costs half, never a full consonant error.
+    if (isTashkeel(asrCodeUnit) && isTashkeel(refCodeUnit)) {
+      return 0.50;
+    }
     if (isTashkeel(asrCodeUnit) || isTashkeel(refCodeUnit)) {
       return 1.00;
     }
@@ -187,6 +199,8 @@ class PhoneticCostEngine {
     if (_isZeroCostMarker(code)) return 0.0;
 
     if (_isHamzaVariant(code)) return acousticConfusionCost;
+
+    if (isTashkeel(code)) return 0.50;
 
     if (gRefIdx > 0 && code == fullPhonemes.codeUnitAt(gRefIdx - 1)) {
       // In CTC, repeated phonetic features (like Madd vowels or Shaddah consonants)
@@ -210,10 +224,11 @@ class PhoneticCostEngine {
 
     if (_isZeroCostMarker(code)) return 0.0;
 
+    if (isTashkeel(code)) return 0.50;
+
+    // CTC double-emission of a held consonant (shaddah) or madd vowel.
     if (asrIdx > 0 && code == asrText.codeUnitAt(asrIdx - 1)) {
-      if (isMaddVowel(code)) {
-        return acousticConfusionCost;
-      }
+      return acousticConfusionCost;
     }
 
     return standardInsertionCost;
@@ -256,6 +271,7 @@ class QuranDictationMatcher {
     // larger limit because the skipped word's attempted pronunciation must
     // be consumed before the correctly-read next word can align.
     int freeStartLimit = 2,
+    bool allowFrontierCommit = false,
   }) {
     final int m = asrText.length;
     final int n = refEnd - refStart;
@@ -423,7 +439,10 @@ class QuranDictationMatcher {
     for (int i = 1; i <= m; i++) {
       final double norm = dp[i * stride + n] / effN;
       if (norm <= threshold) {
-        if (allowEarlyBreak ? (norm < bestCost) : (norm <= bestCost)) {
+        // Prefer the earliest endpoint unless a later one is meaningfully
+        // better, so the match cannot swallow the next word's opening
+        // phonemes to fill its own deletions (cascade false verdicts).
+        if (allowEarlyBreak ? (norm < bestCost) : (norm < bestCost - 0.02)) {
           bestI = i;
           bestCost = norm;
           if (allowEarlyBreak && bestCost == 0.0) break;
@@ -440,7 +459,12 @@ class QuranDictationMatcher {
     // Strict Frontier Rule: If Tajweed is ON, and we consumed the entire buffer (bestI == m),
     // we ONLY wait if a core consonant or vowel is missing/incomplete at the trailing edge.
     // If the trailing error is merely Tashkeel/Waqf, the word is complete and commits immediately.
-    if (isTajweed && bestI > 0 && bestI == m) {
+    // Frontier guard (all modes): when the match consumes every ASR
+    // character available so far, trailing core deletions / a hard final
+    // substitution may simply be phonemes the recognizer has not emitted
+    // yet. Committing then is the main source of false reds on correct
+    // reading, so wait for more speech to confirm the verdict.
+    if (!allowFrontierCommit && bestI > 0 && bestI == m) {
       int curJ = n;
       int curI = bestI;
       bool hasCoreConsonantMissing = false;
@@ -453,6 +477,7 @@ class QuranDictationMatcher {
         // If the trailing deleted character is a core non-repeated consonant, the word is incomplete.
         if (!PhoneticCostEngine.isTashkeel(rCode) &&
             !PhoneticCostEngine._isZeroCostMarker(rCode) &&
+            !PhoneticCostEngine.isMaddVowel(rCode) &&
             !isRepeated) {
           hasCoreConsonantMissing = true;
           break;
@@ -471,11 +496,39 @@ class QuranDictationMatcher {
         if (PhoneticCostEngine.isTashkeel(asrCode) &&
             PhoneticCostEngine.isTashkeel(refCode)) {
           isPartial = false;
-        } else if (PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) > 0.0) {
+        } else if (PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) >= 1.0) {
           isPartial = true;
         }
       }
-    } else if (bestI < 0 && m <= n + 3) {
+    }
+    if (!allowFrontierCommit && !isPartial && bestI > 0 && bestI == m) {
+      // Internal core deletions at the frontier (e.g. a ghunna word heard
+      // only up to its repeated noon, whose last character still aligns
+      // to the word-final noon) mean the word is probably still being
+      // spoken. Wait rather than commit a verdict on half a word.
+      int ci = bestI, cj = n, coreDeletions = 0, totalDeletions = 0;
+      while (cj > 0 && ci >= 0) {
+        if (ci == 0) { cj--; continue; }
+        final int op = bt[ci * stride + cj];
+        if (op == 0) { ci--; cj--; }
+        else if (op == 1) {
+          totalDeletions++;
+          final int rCode = fullPhonemes.codeUnitAt(refStart + cj - 1);
+          if (!PhoneticCostEngine.isTashkeel(rCode) &&
+              !PhoneticCostEngine._isZeroCostMarker(rCode) &&
+              !PhoneticCostEngine.isMaddVowel(rCode) &&
+              !(cj > 1 && rCode == fullPhonemes.codeUnitAt(refStart + cj - 2))) {
+            coreDeletions++;
+          }
+          cj--;
+        } else { ci--; }
+      }
+      if (coreDeletions >= 2 ||
+          (coreDeletions >= 1 && totalDeletions >= 3)) {
+        isPartial = true;
+      }
+    }
+    if (!isPartial && bestI < 0 && m <= n + 3) {
       // ── 1. Prefix Match (word still being spoken) ──
       // Only plausible while the unconsumed speech could still be just
       // this word, unfinished. Once substantially more speech than the

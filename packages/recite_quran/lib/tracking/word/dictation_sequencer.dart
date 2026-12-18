@@ -165,6 +165,34 @@ class DictationSequencer {
     ).toMap());
   }
 
+  /// Recitation stopped: no more speech is coming to confirm the pending
+  /// frontier word, so finalize its verdict now (green / tentative / red)
+  /// instead of leaving the last word unhighlighted.
+  void flushPending() {
+    if (targetWordCursor >= _wordCount) return;
+    _pendingTail = null;
+    _processSequence(forceFrontier: true);
+    // Speech remains that matches nothing: it was an attempt at the
+    // pending word. Flag it tentative rather than leaving no verdict.
+    if (targetWordCursor < _wordCount &&
+        asrCharAnchor < currentSegmentAsrText.length &&
+        currentSegmentAsrText.substring(asrCharAnchor).trim().length >= 3 &&
+        !committedGreenWords.contains(targetWordCursor) &&
+        !committedRedWords.contains(targetWordCursor)) {
+      _commitUncertain(
+        targetWordCursor,
+        WordMatchResult(
+          pathCost: 1.0,
+          tokensConsumed: 0,
+          cleanAsr: currentSegmentAsrText.substring(asrCharAnchor),
+          timestamps: const [],
+          trace: const [],
+        ),
+      );
+      targetWordCursor++;
+    }
+  }
+
   // ─────────────────────────────────────────────────────────────────────────────
   // Core Tracking Loop
   // ─────────────────────────────────────────────────────────────────────────────
@@ -205,7 +233,7 @@ class DictationSequencer {
   // [EARLY MATCHING - TAIL DRAIN HELPER: END]
   // ─────────────────────────────────────────────────────────────────────────────
 
-  void _processSequence() {
+  void _processSequence({bool forceFrontier = false}) {
     final int wordCount = _wordCount;
 
     while (asrCharAnchor < currentSegmentAsrText.length &&
@@ -263,6 +291,7 @@ class DictationSequencer {
             // pronunciation cannot be swallowed. Lookahead: the skipped
             // word's attempt must be consumable to flag it red.
             freeStartLimit: skip == 0 ? 2 : 16,
+            allowFrontierCommit: forceFrontier,
           );
 
           if (result != null) {
@@ -288,16 +317,23 @@ class DictationSequencer {
               // confirmation before the cursor may commit past the
               // boundary. Without confirmation yet, wait for more
               // speech instead of jumping on ambiguous wording.
-              if (skip > 0 &&
+              if (!forceFrontier &&
+                  skip > 0 &&
                   _skipNeedsConfirmation(skip, startW) &&
                   !_skipConfirmed(result, endW, unconsumed, unconsumedTs)) {
                 waitingForConfirmation = true;
                 break;
               }
 
-              // 1. Mark skipped words RED
+              // 1. Skipped words: truly absent speech is a definite red.
+              // Speech was present but did not match (garbled attempt or
+              // ASR failure on a correct reading) is only tentative.
               for (int s = 0; s < skip; s++) {
-                _commitRed(targetWordCursor + s, startW);
+                if (result.leadingSkipped >= 3) {
+                  _commitUncertain(targetWordCursor + s, result);
+                } else {
+                  _commitRed(targetWordCursor + s, startW);
+                }
               }
               // 2. Commit the matched (or merged) words with a verdict:
               // a word that only matched with real consonant errors, or
@@ -715,7 +751,7 @@ class DictationSequencer {
   /// speech (or a long near-exact match with nothing after it yet).
   bool _skipConfirmed(WordMatchResult result, int endW, String unconsumed,
       List<double> unconsumedTs) {
-    if (result.pathCost > 0.15) return false;
+    if (result.pathCost > 0.22) return false;
     final consumed = min(result.tokensConsumed, unconsumed.length);
     final rest = unconsumed.substring(consumed);
     final refLen = wordBoundaries[endW + 1] - wordBoundaries[endW];
@@ -739,19 +775,22 @@ class DictationSequencer {
     );
     if (confirm == null) return false;
     if (confirm.isPartial) return result.pathCost <= 0.08;
-    return confirm.pathCost <= 0.20 && confirm.leadingSkipped <= 2;
+    return confirm.pathCost <= 0.25 && confirm.leadingSkipped <= 2;
   }
 
-  /// Per-word mistake verdict from the alignment trace. The acceptance
-  /// threshold alone let words with real substituted/deleted consonants
-  /// pass green; here a hard consonant error (not tashkeel, not a known
-  /// acoustic confusion, not a discounted repeat/hamza) flags the word
-  /// red while still advancing, so mistakes surface promptly without
-  /// stalling tracking. Extra inserted speech before the word
-  /// ([insertedSpeech] phonemes) likewise flags it.
-  bool _isMistakeVerdict(int w, WordMatchResult result, String slicedAsr,
+  /// Per-word verdict tier: 0 green, 1 tentative (uncertain), 2 red.
+  ///
+  /// A single hard consonant discrepancy is indistinguishable from one
+  /// ASR mishearing, which happens on correct reading throughout the
+  /// Quran; the previous rule (one hard error in any word of <=8
+  /// phonemes = red) therefore false-flagged correct recitation. Red now
+  /// requires corroboration: two hard errors, one hard error dominating
+  /// a short word, or a high overall cost. A lone hard error surfaces as
+  /// a tentative amber flag instead of a definitive red, and extra
+  /// inserted speech before the word is tentative too (its attribution
+  /// to this word is uncertain).
+  int _verdictTier(int w, WordMatchResult result, String slicedAsr,
       int insertedSpeech) {
-    if (insertedSpeech >= 5) return true;
     final refStart = wordBoundaries[w];
     final refEnd = wordBoundaries[w + 1];
     final refLen = max(1, refEnd - refStart);
@@ -783,9 +822,11 @@ class DictationSequencer {
       }
     }
     final norm = wordCost / refLen;
-    if (hardErrors >= 2) return true;
-    if (hardErrors >= 1 && norm >= 0.12) return true;
-    return norm > 0.22;
+    if (hardErrors >= 2) return 2;
+    if (hardErrors >= 1 && norm >= 0.28) return 2;
+    if (norm > 0.34) return 2;
+    if (hardErrors >= 1 || norm > 0.30 || insertedSpeech >= 5) return 1;
+    return 0;
   }
 
   void _commitVerdict(
@@ -795,7 +836,12 @@ class DictationSequencer {
     List<double> slicedTs, {
     int insertedSpeech = 0,
   }) {
-    if (_isMistakeVerdict(w, result, slicedAsr, insertedSpeech)) {
+    final tier = _verdictTier(w, result, slicedAsr, insertedSpeech);
+    if (tier == 1) {
+      _commitUncertain(w, result);
+      return;
+    }
+    if (tier == 2) {
       if (committedRedWords.contains(w)) return;
       committedRedWords.add(w);
       committedGreenWords.remove(w);
@@ -821,6 +867,31 @@ class DictationSequencer {
       return;
     }
     _commitGreen(w, result, slicedAsr, slicedTs);
+  }
+
+  /// Tentative flag: possible mistake or ASR mishearing. Advances like a
+  /// commit (tracked with greens for reread clearing) but renders amber,
+  /// never as a definitive red.
+  void _commitUncertain(int w, WordMatchResult result) {
+    if (committedGreenWords.contains(w) || committedRedWords.contains(w)) {
+      return;
+    }
+    committedGreenWords.add(w);
+    debugLog(
+      '🟠 [TENTATIVE] Word $w (Ref: "${_getWordReference(w)}") '
+      '-> ASR: "${result.cleanAsr}" (cost=${result.pathCost.toStringAsFixed(2)})',
+    );
+    onEvent(
+      WordMatchedEvent(
+        wordId: w,
+        surahNumber: currentSurahNumber,
+        score: max(0.0, 1.0 - result.pathCost),
+        cleanAsr: result.cleanAsr,
+        isRed: false,
+        isNeutral: false,
+        isUncertain: true,
+      ).toMap(),
+    );
   }
 
   void _commitGreen(

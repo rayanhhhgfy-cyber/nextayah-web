@@ -49,6 +49,9 @@ class PhonemeAlignmentIsolate {
           case ReviewPauseCommand():
             sequencer.reviewPause();
 
+          case FlushPendingCommand():
+            sequencer.flushPending();
+
           case JumpToWordCommand():
             sequencer.jumpToWord(command);
 
@@ -114,6 +117,8 @@ class PhonemeAlignmentIsolate {
   }
 
   void reviewPause() => send(const ReviewPauseCommand());
+
+  void flushPending() => send(const FlushPendingCommand());
 
   void jumpToWord(int globalWordIndex) {
     send(JumpToWordCommand(globalWordIndex: globalWordIndex));
