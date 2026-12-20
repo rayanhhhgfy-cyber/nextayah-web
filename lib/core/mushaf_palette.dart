@@ -49,22 +49,8 @@ class MushafPalette {
     isDark: false,
   );
 
-  static const MushafPalette dark = MushafPalette._(
-    backdropTop: Color(0xFF07271B),
-    backdropBottom: Color(0xFF03130C),
-    paper: Color(0xFF18261E),
-    paperShade: Color(0xFF101B14),
-    ink: Color(0xFFF2E7C9),
-    inkSoft: Color(0xFFB7A67E),
-    gold: Color(0xFFC9A227),
-    goldBright: Color(0xFFE3C565),
-    emerald: Color(0xFF10B981),
-    headerFill: Color(0xFF20392A),
-    headerFillDeep: Color(0xFF2A4A35),
-    isDark: true,
-  );
 
-  static MushafPalette of(bool isDark) => isDark ? dark : light;
+  static MushafPalette of(bool isDark) => light; // v28: cream only, dark removed
 
   /// Juz (part) number for a Madani mushaf page (1..604).
   static int juzForPage(int page) {

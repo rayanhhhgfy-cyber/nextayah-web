@@ -306,16 +306,8 @@ class HighlightingController extends rq.HighlightingController {
           continue;
         }
         onLocalWordObservation?.call(surah, ayah, w, 5);
-        AppState.instance.showBanner(const AppBannerInfo(
-          id: 'pause_uncertain_word',
-          messageEn:
-              'Unclear match at the highlighted word. Try it again; this is not a confirmed mistake.',
-          messageAr:
-              'التطابق غير واضح عند الكلمة المميزة. حاول قراءتها مجدداً؛ هذا ليس خطأً مؤكداً.',
-          icon: Icons.help_outline_rounded,
-          isWarning: true,
-          customDuration: Duration(seconds: 6),
-        ));
+        // v28: no 'unclear match' toast — uncertain is not a mistake,
+        // and correct reading must never be interrupted by it.
       } else if (_uncertainWords.remove(key)) {
         _errorLetters.remove(key);
         onLocalWordObservation?.call(surah, ayah, w, 0);
@@ -421,9 +413,38 @@ class HighlightingController extends rq.HighlightingController {
         onPossibleCorrection?.call(surah, ayah, w0);
       } else if (super.isWordNeutral(ayah, w0, surah: surah)) {
         _store.markNeutral(surah, ayah, w0);
+      } else if (getWordStatus(ayah, w0, surah: surah) == 5) {
+        // Uncertain (amber) word: tracking has moved past it. Do NOT stop
+        // ingestion here — following verdicts must still land, otherwise
+        // the cursor sticks on this word while recitation continues.
+        continue;
       } else {
         // Sequential recitation: words after the first unspoken word cannot be spoken yet.
         break;
+      }
+    }
+    _resolvePassedUncertain(surah, ayah, wordCount);
+  }
+
+
+  /// v28: an uncertain word that later words have passed (a following word
+  /// in the same ayah is green) was read in context — clear its amber so
+  /// correct reading never stays yellow and the cursor never sticks on it.
+  void _resolvePassedUncertain(int surah, int ayah, int wordCount) {
+    int lastGreen = -1;
+    for (int w = 0; w < wordCount; w++) {
+      if (_store.getWordStatus(surah, ayah, w) == 1) lastGreen = w;
+    }
+    if (lastGreen <= 0) return;
+    for (int w = 0; w < lastGreen; w++) {
+      final key = QuranCoordinate.packWordKey(surah, ayah, w);
+      if (_uncertainWords.remove(key)) {
+        _errorLetters.remove(key);
+        if (_store.getWordStatus(surah, ayah, w) == 0) {
+          _store.markGreen(surah, ayah, w);
+          onLocalWordObservation?.call(surah, ayah, w, 1);
+        }
+        globalRevision.value++;
       }
     }
   }
@@ -1180,9 +1201,13 @@ class HighlightingController extends rq.HighlightingController {
     if (isRemoteReciting) return activeWordIndex;
     if (isAudioActive) return audioWordIndex;
     if (isRecording) {
+      // Cursor sits after the furthest read word: an uncertain/amber word
+      // behind matched following words can never hold the cursor back.
+      int lastRead = -1;
       for (int i = 0; i < totalWords; i++) {
-        // Uncertain (amber) words were attempted: the lead highlight must
-        // advance past them, not stay stuck while tracking moves on.
+        if (isWordRead(ayah, i, surah: surah)) lastRead = i;
+      }
+      for (int i = lastRead + 1; i < totalWords; i++) {
         if (!isWordRead(ayah, i, surah: surah) &&
             getWordStatus(ayah, i, surah: surah) != 5) {
           return i;

@@ -226,15 +226,17 @@ class AppState extends ChangeNotifier {
   // ── Theme ──────────────────────────────────────────────────────────────────
 
   AppTheme _theme = AppTheme.white;
-  AppTheme get theme => _theme;
-  bool get isDarkMode => _theme == AppTheme.black;
-  bool get isBlack => _theme == AppTheme.black;
-  bool get isWhite => _theme == AppTheme.white;
-  bool get isOled => _theme == AppTheme.black;
+  AppTheme get theme => AppTheme.white;
+  // v28: dark theme removed. Cream printed mushaf is the only identity;
+  // stored/system dark preferences are ignored unconditionally.
+  bool get isDarkMode => false;
+  bool get isBlack => false;
+  bool get isWhite => true;
+  bool get isOled => false;
   bool get isParchment => false;
 
   void setTheme(AppTheme t) async {
-    _theme = t;
+    _theme = AppTheme.white; // v28: dark theme removed, always cream
     themeNotifier.value = _theme;
     notifyListeners();
     final prefs = await _getPrefs();
@@ -706,14 +708,7 @@ class AppState extends ChangeNotifier {
   // ── Colors ─────────────────────────────────────────────────────────────────
 
   /// Returns the active color palette based on the current theme.
-  ThemeColors get colors {
-    switch (_theme) {
-      case AppTheme.white:
-        return _whiteColors;
-      case AppTheme.black:
-        return _blackColors;
-    }
-  }
+  ThemeColors get colors => _whiteColors; // v28: cream only
 
   // ──────────────────────────────────────────────────────────────────────────
   // WHITE THEME — Warm Natural Linen (Zero Glare, Eye-Comfortable)
@@ -763,51 +758,6 @@ class AppState extends ChangeNotifier {
     emerald: Color(0xFF047857), // Deep emerald
   );
 
-  // ──────────────────────────────────────────────────────────────────────────
-  // BLACK THEME — Deep OLED True Black (Tahajjud Eye Comfort)
-  // True black foundation (#000000) for OLED battery, paired with soft
-  // moonlit pearl text (#E2E8F0) to eliminate night glare & eye fatigue.
-  // Highlighting colors optimized for eye comfort, high legibility, and zero halation.
-  // ──────────────────────────────────────────────────────────────────────────
-  static const ThemeColors _blackColors = ThemeColors(
-    bg: Color(0xFF000000), // Pure OLED True Black
-    surface: Color(0xFF0D0F14), // Ultra-deep charcoal surface
-    surfaceHigh: Color(0xFF151922), // Elevation layer 1
-    surfaceVariant: Color(0xFF1C222E), // Elevation layer 2
-    glassSurface: Color(0xE005070A), // 88% OLED glassmorphism
-    border: Color(0xFF202736), // Subtle boundary
-    cardBorder: Color(0xFF202736),
-    primary: Color(0xFF10B981), // Serene Emerald
-    onPrimary: Color(0xFF000000),
-    secondary: Color(0xFF38BDF8), // Celestial Sky Azure
-    gold: Color(0xFFEAB308), // Luminous Amber Gold
-    green: Color(0xFF10B981), // Tranquil Botanical Emerald (soothing, eye-comfortable, zero halation)
-    red: Color(0xFFF87171), // Warm Terracotta Crimson (softened, clear mistake detection, zero glare)
-    muted: Color(0xFF64748B), // Slate-500 neutral muted
-    currentWord: Color(0xFF38BDF8), // Celestial Sky Azure active word highlight (distinct focal beacon, glare-free)
-    wordHighlight: Color(0xFF38BDF8), // Celestial Sky Azure active word highlight (distinct focal beacon, glare-free)
-    text: Color(0xFFE2E8F0), // Moonlit pearl (halation-free)
-    textSecondary: Color(0xFF94A3B8), // Slate-400
-    tashkeel: Color(0xFF94A3B8), // Slate-400 steel mist (5.8:1 contrast for diacritics/waqf)
-    tajweed: const TajweedPalette(
-      madd: Color(0xFFFB7185), // Luminous Rose for Madd
-      iqlab: Color(0xFFFBBF24), // Amber Gold for Iqlab small meem
-      waqf: Color(0xFF34D399), // Emerald Mint for stop marks
-      tanwin: Color(0xFFC084FC), // Luminous Violet for Tanwin
-      harakah: Color(0xFF60A5FA), // Sky Blue for short vowels
-      dabt: Color(0xFF2DD4BF), // Bright Teal for Dabt/reading signs
-    ),
-    ayahOutline: Color(0x35EAB308), // Soft amber outline
-    ambientGlow: Color(0x2510B981), // Gentle emerald glow
-    success: Color(0xFF10B981), // Calming emerald green success
-    warning: Color(0xFFF59E0B), // Warm candlelight honey amber (pure warm amber, zero glare)
-    error: Color(0xFFF87171), // Warm Terracotta Crimson error
-    info: Color(0xFF38BDF8),
-    cyan: Color(0xFF06B6D4),
-    indigo: Color(0xFF818CF8),
-    emerald: Color(0xFF10B981),
-  );
-
   Future<void> load() async {
     try {
       final prefs = await _getPrefs();
@@ -816,29 +766,11 @@ class AppState extends ChangeNotifier {
         _lang =
             prefs.getString('lang') == 'en' ? AppLanguage.en : AppLanguage.ar;
       }
-      if (prefs.containsKey('theme')) {
-        final themeStr = prefs.getString('theme');
-        try {
-          _theme = AppTheme.values.firstWhere((t) => t.name == themeStr);
-        } catch (_) {
-          _theme =
-              (themeStr == 'dark' || themeStr == 'oled' || themeStr == 'black')
-                  ? AppTheme.black
-                  : AppTheme.white;
-        }
-      } else {
-        // Printed cream mushaf is the default identity (quran-library
-        // reference look); never inherit a dark system theme.
-        _theme = AppTheme.white;
-      }
-      // One-time migration (v27): force the cream printed-mushaf look for
-      // existing installs stuck on the old dark green/gold theme. After
-      // this runs once, the user's own theme choice is respected again.
-      if (!(prefs.getBool('cream_mushaf_v27') ?? false)) {
-        _theme = AppTheme.white;
-        await prefs.setString('theme', AppTheme.white.name);
-        await prefs.setBool('cream_mushaf_v27', true);
-      }
+      // v28: dark theme removed entirely. Ignore any stored/system theme
+      // and overwrite it so no later code path can resurrect dark mode.
+      _theme = AppTheme.white;
+      await prefs.setString('theme', AppTheme.white.name);
+      await prefs.setBool('cream_mushaf_v28', true);
       // One-time migration: every options toggle defaults ON, including
       // for existing installs that stored the old off defaults. Runs
       // once; afterwards the user's own choices are respected.

@@ -135,7 +135,6 @@ class QuranApp extends StatelessWidget {
       listenable: AppState.instance.themeNotifier,
       builder: (context, child) {
         final ThemeColors c = AppState.instance.colors;
-        final isDark = AppState.instance.isDarkMode;
         return MaterialApp(
           navigatorKey: QuranApp.navigatorKey,
           debugShowCheckedModeBanner: false,
@@ -143,10 +142,10 @@ class QuranApp extends StatelessWidget {
           title: 'Recite Quran - اتلو القران',
           theme: ThemeData(
             useMaterial3: true,
-            brightness: isDark ? Brightness.dark : Brightness.light,
+            brightness: Brightness.light, // v28 cream only
             scaffoldBackgroundColor: c.bg,
             colorScheme: ColorScheme(
-              brightness: isDark ? Brightness.dark : Brightness.light,
+              brightness: Brightness.light, // v28 cream only
               primary: c.primary,
               onPrimary: c.onPrimary,
               secondary: c.secondary,
