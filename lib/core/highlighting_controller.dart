@@ -1181,7 +1181,10 @@ class HighlightingController extends rq.HighlightingController {
     if (isAudioActive) return audioWordIndex;
     if (isRecording) {
       for (int i = 0; i < totalWords; i++) {
-        if (!isWordRead(ayah, i, surah: surah)) {
+        // Uncertain (amber) words were attempted: the lead highlight must
+        // advance past them, not stay stuck while tracking moves on.
+        if (!isWordRead(ayah, i, surah: surah) &&
+            getWordStatus(ayah, i, surah: surah) != 5) {
           return i;
         }
       }

@@ -190,12 +190,16 @@ class _MushafViewState extends State<MushafView>
     // and dynamic overlay (active audio rings, tooltips).
     _underlayRepaintListenable = Listenable.merge([
       _underlayRepaintTrigger,
+      widget.controller,
+      widget.controller.globalRevision,
       app.modeNotifier,
       app.blurModeNotifier,
     ]);
     _overlayRepaintListenable = Listenable.merge([
       _underlayRepaintTrigger,
       _overlayRepaintTrigger,
+      widget.controller,
+      widget.controller.globalRevision,
       app.hasClickedTajweedNotifier,
       _yellowWordsNotifier,
     ]);
@@ -1133,13 +1137,13 @@ class _MushafViewState extends State<MushafView>
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 'اتلو القرآن',
                 style: TextStyle(
                   fontFamily: 'cairo',
                   fontSize: 19,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFF2E7C9),
+                  color: pal.ink,
                 ),
               ),
             ],
@@ -1173,7 +1177,7 @@ class _MushafViewState extends State<MushafView>
             final double pageContainerWidth = isWideScreen
                 ? math.min(math.min(constraints.maxWidth - 48.0, 800.0),
                     usableHeight * 0.74)
-                : constraints.maxWidth - 16.0;
+                : constraints.maxWidth;
 
             final viewportSize = Size(pageContainerWidth, usableHeight);
             if (MushafProvider.instance.lastViewportSize != viewportSize) {
@@ -1199,12 +1203,15 @@ class _MushafViewState extends State<MushafView>
                           height: usableHeight,
                           decoration: BoxDecoration(
                             color: pal.paper,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: pal.gold.withValues(alpha: 0.55),
-                              width: 1.2,
-                            ),
-                            boxShadow: [
+                            borderRadius:
+                                BorderRadius.circular(pal.isDark ? 6 : 0),
+                            border: pal.isDark
+                                ? Border.all(
+                                    color: pal.gold.withValues(alpha: 0.55),
+                                    width: 1.2,
+                                  )
+                                : null,
+                            boxShadow: pal.isDark ? [
                               BoxShadow(
                                 color: Colors.black.withValues(alpha: 0.45),
                                 blurRadius: 36,
@@ -1215,10 +1222,10 @@ class _MushafViewState extends State<MushafView>
                                 blurRadius: 8,
                                 offset: const Offset(0, 3),
                               ),
-                            ],
+                            ] : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(pal.isDark ? 6 : 0),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
                                 if (notification is ScrollStartNotification) {
@@ -1505,7 +1512,7 @@ class _MushafPageItemState extends State<_MushafPageItem> {
                     ),
                   ),
           ),
-        const _MushafPageFrame(),
+        if (AppState.instance.isDarkMode) const _MushafPageFrame(),
         const _PageGutterShadow(isLeftEdge: true),
         const _PageGutterShadow(isLeftEdge: false),
       ],

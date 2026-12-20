@@ -827,10 +827,17 @@ class AppState extends ChangeNotifier {
                   : AppTheme.white;
         }
       } else {
-        final brightness =
-            WidgetsBinding.instance.platformDispatcher.platformBrightness;
-        _theme =
-            brightness == Brightness.dark ? AppTheme.black : AppTheme.white;
+        // Printed cream mushaf is the default identity (quran-library
+        // reference look); never inherit a dark system theme.
+        _theme = AppTheme.white;
+      }
+      // One-time migration (v27): force the cream printed-mushaf look for
+      // existing installs stuck on the old dark green/gold theme. After
+      // this runs once, the user's own theme choice is respected again.
+      if (!(prefs.getBool('cream_mushaf_v27') ?? false)) {
+        _theme = AppTheme.white;
+        await prefs.setString('theme', AppTheme.white.name);
+        await prefs.setBool('cream_mushaf_v27', true);
       }
       // One-time migration: every options toggle defaults ON, including
       // for existing installs that stored the old off defaults. Runs

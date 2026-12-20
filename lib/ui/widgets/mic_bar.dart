@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/platform_utils.dart';
@@ -128,10 +127,9 @@ class BottomActionBar extends StatelessWidget {
                 (stdBtnWidth * 2.0) + (gap * 2.0) + 68.0;
             const double minMaglisActionWidth = 145.0;
 
-            // Liquid glass: translucent emerald over a backdrop blur,
-            // specular top edge, soft inner glow (refine with Rayan's
-            // reference photos when they arrive).
-            final Color pillBg = const Color(0x8A0A3D2B);
+            // Original solid dock (no liquid glass).
+            final Color pillBg =
+                isDark ? const Color(0xF40F151D) : const Color(0xFAFFFFFF);
             final Color pillBorder = isRecording
                 ? const Color(0xFFF43F5E).withValues(alpha: 0.65)
                 : const Color(0xFFC9A227).withValues(alpha: 0.65);
@@ -151,12 +149,10 @@ class BottomActionBar extends StatelessWidget {
                     clipBehavior: Clip.none,
                     alignment: Alignment.centerRight,
                     children: [
-                      // 1. Liquid-glass dock chassis
+                      // 1. Dock chassis
                       ClipRRect(
                         borderRadius: BorderRadius.circular(dockRadius),
-                        child: BackdropFilter(
-                          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: AnimatedContainer(
+                        child: AnimatedContainer(
                             duration: const Duration(milliseconds: 200),
                             curve: Curves.easeOutCubic,
                             width: targetWidth,
@@ -164,19 +160,10 @@ class BottomActionBar extends StatelessWidget {
                             margin: const EdgeInsets.only(right: rightTuck),
                             padding: const EdgeInsets.only(left: hPad),
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.22),
-                                  pillBg,
-                                  const Color(0x66042A1D),
-                                ],
-                                stops: const [0.0, 0.45, 1.0],
-                              ),
+color: pillBg,
                               borderRadius: BorderRadius.circular(dockRadius),
                               border: Border.all(
-                                color: isRecording ? pillBorder : Colors.white.withValues(alpha: 0.45),
+                                color: pillBorder,
                                 width: 1.1,
                               ),
                               boxShadow: [
@@ -445,7 +432,6 @@ class BottomActionBar extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ),
 
                       // 2. Protruding Hero Record Key (Flush with right edge)
                       Positioned(
@@ -512,7 +498,7 @@ class BottomActionBar extends StatelessWidget {
               colors: gradient,
             ),
             border: Border.all(
-              color: const Color(0xFFE3C565),
+              color: Colors.white,
               width: 1.8,
             ),
             boxShadow: [
