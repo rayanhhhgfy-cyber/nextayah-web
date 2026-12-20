@@ -34,17 +34,18 @@ class MushafPalette {
   });
 
   static const MushafPalette light = MushafPalette._(
-    backdropTop: Color(0xFF0B4A36),
-    backdropBottom: Color(0xFF052A1E),
-    paper: Color(0xFFF8F0DA),
-    paperShade: Color(0xFFEFDFBA),
-    ink: Color(0xFF221A0E),
-    inkSoft: Color(0xFF6B5B3A),
-    gold: Color(0xFF9A7114),
-    goldBright: Color(0xFFC9A227),
-    emerald: Color(0xFF0B5B40),
-    headerFill: Color(0xFFF3E5BE),
-    headerFillDeep: Color(0xFFE8D29A),
+    // Reference-photo identity: cream page on cream, green ornaments.
+    backdropTop: Color(0xFFFDFBF2),
+    backdropBottom: Color(0xFFF7F3E4),
+    paper: Color(0xFFFDFBF2),
+    paperShade: Color(0xFFF3EEDC),
+    ink: Color(0xFF111111),
+    inkSoft: Color(0xFF2E7D32),
+    gold: Color(0xFF2E7D32),
+    goldBright: Color(0xFF43A047),
+    emerald: Color(0xFF2E7D32),
+    headerFill: Color(0xFF43A047),
+    headerFillDeep: Color(0xFF2E7D32),
     isDark: false,
   );
 

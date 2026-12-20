@@ -113,12 +113,13 @@ void main() {
       expect(seq.targetWordCursor, 8);
     });
 
-    test('extra inserted word is flagged, not silently absorbed', () {
+    test('extra inserted word does not paint correct words yellow', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + 'خخخخخ' + words[1] + words[2]);
-      expect(tentative(events), isNotEmpty,
-          reason: 'inserted extra speech must surface as a tentative flag');
+      // Correctly-read words after inserted speech stay green: inserted
+      // speech alone is not a mistake in the following word.
+      expect(reds(events), isEmpty);
       expect(seq.targetWordCursor, greaterThanOrEqualTo(3));
     });
 
@@ -134,14 +135,37 @@ void main() {
       expect(seq.targetWordCursor, 2);
     });
 
-    test('wrong word then correct words does not stall tracking', () {
+    test('whole wrong word then correct words flags whole word red', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + 'زززززز' + words[2] + words[3]);
-      // Attempted-but-unmatched speech is tentative, not a definite red:
-      // the same signature occurs when ASR garbles a correct reading.
-      expect(tentative(events), contains(1));
+      // A whole different word in place of الرحيم, then clean following
+      // words: whole-word substitution = red, not amber.
+      expect(reds(events), contains(1));
+      expect(tentative(events), isNot(contains(1)));
       expect(seq.targetWordCursor, 4);
+    });
+
+    test('garbled-but-similar word stays amber, not red', () {
+      final events = <Map<String, dynamic>>[];
+      final seq = makeSeq(events);
+      // الرحيم heard with confusable consonants only (ح->ه), then correct.
+      feed(seq, words[0] + 'الهيم' + words[2] + words[3]);
+      expect(reds(events), isNot(contains(1)),
+          reason: 'acoustic-confusion garble must not false-red');
+      expect(seq.targetWordCursor, greaterThanOrEqualTo(3));
+    });
+
+    test('single wrong letter reports its letter position', () {
+      final events = <Map<String, dynamic>>[];
+      final seq = makeSeq(events);
+      feed(seq, words.sublist(0, 15).join('') + 'المستقيخ');
+      seq.flushPending();
+      final ev = events.lastWhere(
+          (m) => m['word_id'] == 15 && m['is_uncertain'] == true);
+      // المستقيم: final م is consonant position 7 of 8.
+      expect(ev['error_letters'], contains(7));
+      expect(ev['word_letter_count'], 8);
     });
   });
 

@@ -47,8 +47,7 @@ class MushafOverlays {
   static final Expando<_PageWordLayoutCache> _pageWordCaches =
       Expando<_PageWordLayoutCache>();
 
-  static _PageWordLayoutCache _getLayoutCache(
-      QvpPage page, QvpLayout? layout) {
+  static _PageWordLayoutCache _getLayoutCache(QvpPage page, QvpLayout? layout) {
     final l = layout ?? page.currentLayout ?? page.readLayout();
     final cached = _pageWordCaches[page];
     if (cached == null || cached.layout != l) {
@@ -123,12 +122,26 @@ class MushafOverlays {
       canvas.drawRect(rect, _headerFillPaint);
       _headerFillPaint.shader = null;
 
+      // White cartouche in the center for the surah calligraphy,
+      // green ornate panels either side (reference banner).
+      _headerFillPaint.color = const Color(0xFFFDFBF2);
+      final cartouche = Rect.fromLTRB(
+        left + rect.width * 0.31,
+        top + hgt * 0.08,
+        right - rect.width * 0.31,
+        bottom - hgt * 0.08,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(cartouche, Radius.circular(hgt * 0.42)),
+        _headerFillPaint,
+      );
+
       // Double gold rules top and bottom.
       _headerBorderPaint
         ..color = pal.gold.withValues(alpha: 0.95)
         ..strokeWidth = math.max(1.0, hgt * 0.045);
-      canvas.drawLine(Offset(left, top + 1), Offset(right, top + 1),
-          _headerBorderPaint);
+      canvas.drawLine(
+          Offset(left, top + 1), Offset(right, top + 1), _headerBorderPaint);
       canvas.drawLine(Offset(left, bottom - 1), Offset(right, bottom - 1),
           _headerBorderPaint);
       _headerBorderPaint
@@ -146,7 +159,10 @@ class MushafOverlays {
       _goldPaint.color = pal.gold.withValues(alpha: 0.75);
       final step = dia * 3.4;
       for (var x = left + step * 0.7; x < right - dia; x += step) {
-        for (final cy in [top + inset + dia * 1.15, bottom - inset - dia * 1.15]) {
+        for (final cy in [
+          top + inset + dia * 1.15,
+          bottom - inset - dia * 1.15
+        ]) {
           final path = Path()
             ..moveTo(x, cy - dia)
             ..lineTo(x + dia, cy)
@@ -399,39 +415,66 @@ class MushafOverlays {
         final int? status =
             controller.getWordStatus(w.ayah, w.word - 1, surah: w.surah);
 
-        // ONLY word text is colored when FALSE / RIGHT (evaluated words):
+        // Verdict colors: green correct, amber tentative/letter mistake,
+        // red whole word wrong.
         final Color? color = status == 1
             ? c.green
-            // The upstream red verdict is not confidence-calibrated and may
-            // be wrong for repeats or different recitation anchors. Present it
-            // as a tentative warning, never a definitive accusation.
-            : (status == 2 || status == 3 || status == 5 ? c.warning : null);
+            : status == 3
+                ? c.red
+                : (status == 2 || status == 5 ? c.warning : null);
 
         if (color == null) continue;
 
-        _wordFillPaint.color = color;
-        QvpPlacement? curQ;
-        bool open = false;
-        final end = w.firstPath + w.nPaths;
-
-        for (var p = w.firstPath; p < end; p++) {
-          final q = cache.placementOfPath[p] ?? QvpPlacement.identity;
-          if (!open || curQ != q) {
-            if (open) canvas.restore();
-            canvas.save();
-            canvas.translate(ox + q.dx * ls, oy + q.dy * ls);
-            canvas.scale(ls * q.kx, ls * q.ky);
-            open = true;
-            curQ = q;
+        void paintWord(Color fill, {Rect? clip}) {
+          _wordFillPaint.color = fill;
+          canvas.save();
+          if (clip != null) canvas.clipRect(clip);
+          QvpPlacement? curQ;
+          bool open = false;
+          final end = w.firstPath + w.nPaths;
+          for (var p = w.firstPath; p < end; p++) {
+            final q = cache.placementOfPath[p] ?? QvpPlacement.identity;
+            if (!open || curQ != q) {
+              if (open) canvas.restore();
+              canvas.save();
+              if (clip != null) canvas.clipRect(clip);
+              canvas.translate(ox + q.dx * ls, oy + q.dy * ls);
+              canvas.scale(ls * q.kx, ls * q.ky);
+              open = true;
+              curQ = q;
+            }
+            final path = page.path(p);
+            canvas.drawPath(path, _wordEraserStrokePaint);
+            canvas.drawPath(path, _wordEraserFillPaint);
+            canvas.drawPath(path, _wordFillPaint);
           }
-          final path = page.path(p);
-          // 1. Wipe out underlying black raster ink & bilinear edge bleed:
-          canvas.drawPath(path, _wordEraserStrokePaint);
-          canvas.drawPath(path, _wordEraserFillPaint);
-          // 2. Draw pristine, crisp colored vector glyph:
-          canvas.drawPath(path, _wordFillPaint);
+          if (open) canvas.restore();
+          canvas.restore();
         }
-        if (open) canvas.restore();
+
+        paintWord(color);
+
+        // Letter-level mistake: word stays amber, only the wrong
+        // letter(s) repaint red. Same glyph paths clipped to the
+        // letter's slice of the word box (RTL: first letter rightmost),
+        // so Arabic shaping/connectivity is untouched.
+        if (status == 5) {
+          final err = controller.errorLettersFor(w.surah, w.ayah, w.word - 1);
+          if (err != null && err.count > 0) {
+            final double left = ox + w.x0 * ls;
+            final double right = ox + w.x1 * ls;
+            final double top = oy + w.y0 * ls;
+            final double bottom = oy + w.y1 * ls;
+            final double sliceW = (right - left) / err.count;
+            for (final pos in err.letters) {
+              if (pos < 0 || pos >= err.count) continue;
+              final double sliceRight = right - pos * sliceW;
+              paintWord(c.red,
+                  clip: Rect.fromLTRB(
+                      sliceRight - sliceW, top - 2, sliceRight, bottom + 2));
+            }
+          }
+        }
       }
     }
   }
@@ -474,7 +517,7 @@ class MushafOverlays {
     final ringColor = neutralRingColor ??
         (app.isDarkMode
             ? const Color(0xFF94A3B8).withValues(alpha: 0.30)
-            : const Color(0xFF64748B).withValues(alpha: 0.35));
+            : const Color(0xFF81C784));
 
     for (final m in marks) {
       final bool isThisBuffering = paintActive &&
@@ -791,8 +834,8 @@ class _PageWordLayoutCache {
       if (lineX1 <= lineX0 || lineY1 <= lineY0) continue;
 
       final outerRect = Rect.fromLTRB(lineX0, lineY0, lineX1, lineY1);
-      final outerRRect =
-          RRect.fromRectAndRadius(outerRect, MushafOverlays._highlightCornerRadius);
+      final outerRRect = RRect.fromRectAndRadius(
+          outerRect, MushafOverlays._highlightCornerRadius);
 
       final rects = <({QvpWordInfo word, Rect rect})>[];
       for (var i = 0; i < k; i++) {

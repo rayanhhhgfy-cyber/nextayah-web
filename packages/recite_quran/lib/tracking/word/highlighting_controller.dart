@@ -160,7 +160,8 @@ class HighlightingController extends ChangeNotifier {
 
   /// Unmatched ASR near a pause; not a verified mistake. Coordinates are
   /// phoneme-word indices; consumers map them to displayed Uthmani words.
-  void Function(int surah, int ayah, int phonemeWord, bool uncertain)? onUncertainWord;
+  void Function(int surah, int ayah, int phonemeWord, bool uncertain,
+      {List<int>? errorLetters, int wordLetterCount})? onUncertainWord;
 
   void reviewPause() {
     if (_state == TrackerState.tracking && _isolateStarted) {
@@ -184,7 +185,9 @@ class HighlightingController extends ChangeNotifier {
     if (event.isUncertain) {
       // Also after finalize(): the stop-flush verdict for the last word
       // arrives after the state leaves tracking and must still render.
-      onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true);
+      onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true,
+          errorLetters: event.errorLetters,
+          wordLetterCount: event.wordLetterCount);
       return;
     }
     onUncertainWord?.call(surah, ayahNum, wordIdInAyah, false);
@@ -341,7 +344,8 @@ class HighlightingController extends ChangeNotifier {
   Future<bool> reanchorLive(int surah, int ayah,
       {bool Function()? stillActive}) async {
     await repository.loadSurahAsync(surah);
-    if (_state != TrackerState.tracking || (stillActive != null && !stillActive())) return false;
+    if (_state != TrackerState.tracking ||
+        (stillActive != null && !stillActive())) return false;
     final verse = repository.getVerse(surah, ayah);
     if (verse == null) return false;
     final start = repository.getAyahStartGlobalIndex(surah, ayah);
@@ -349,7 +353,8 @@ class HighlightingController extends ChangeNotifier {
     _currentSurahWords = repository.getSurahWords(surah);
     _currentMatch = VerseMatch(verse: verse, score: 1.0);
     activeAyah.value = ayah;
-    if (_isolateStarted) _setSurahReference(forceClear: true, startGlobalWord: start);
+    if (_isolateStarted)
+      _setSurahReference(forceClear: true, startGlobalWord: start);
     // Retain the ASR and token processor; the next partial result can be aligned
     // against the new reference without discarding microphone samples.
     _lastProcessedText = '';
@@ -387,8 +392,7 @@ class HighlightingController extends ChangeNotifier {
       _currentMatch = VerseMatch(verse: verse, score: 1.0);
       activeAyah.value = ayah;
 
-      final int startWord =
-          repository.getAyahStartGlobalIndex(surah, ayah);
+      final int startWord = repository.getAyahStartGlobalIndex(surah, ayah);
 
       int wordOffset = 0;
       for (int i = 0; i < verse.phonemeWords.length; i++) {
@@ -433,8 +437,7 @@ class HighlightingController extends ChangeNotifier {
     _state = TrackerState.tracking;
     _currentSurahWords = repository.getSurahWords(_targetSurah);
     final verse = repository.getVerse(_targetSurah, 1);
-    _currentMatch =
-        verse != null ? VerseMatch(verse: verse, score: 1.0) : null;
+    _currentMatch = verse != null ? VerseMatch(verse: verse, score: 1.0) : null;
     activeAyah.value = _currentMatch?.verse.ayah ?? 1;
     if (_isolateStarted) {
       _setSurahReference(forceClear: true, startGlobalWord: 0);

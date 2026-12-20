@@ -140,7 +140,8 @@ class DictationSequencer {
   /// At a detected speech pause, report unresolved recognized speech without
   /// committing a verdict or advancing the cursor. Silence alone is not a flag.
   void reviewPause() {
-    if (targetWordCursor >= _wordCount || asrCharAnchor >= currentSegmentAsrText.length) return;
+    if (targetWordCursor >= _wordCount ||
+        asrCharAnchor >= currentSegmentAsrText.length) return;
     if (_pendingTail != null) return;
     final remaining = currentSegmentAsrText.substring(asrCharAnchor).trim();
     if (remaining.runes.length < 2) return;
@@ -151,17 +152,29 @@ class DictationSequencer {
     // relative to the current word. Normal alignment remains unchanged.
     if (targetWordCursor > 0) {
       final previous = fullPhonemes.substring(
-        wordBoundaries[targetWordCursor - 1], wordBoundaries[targetWordCursor]);
-      final current = fullPhonemes.substring(
-        wordBoundaries[targetWordCursor], wordBoundaries[targetWordCursor + 1]);
-      if (previous.runes.length >= 4 && remaining == previous &&
-          !previous.startsWith(current) && !current.startsWith(previous)) {
+          wordBoundaries[targetWordCursor - 1],
+          wordBoundaries[targetWordCursor]);
+      final current = fullPhonemes.substring(wordBoundaries[targetWordCursor],
+          wordBoundaries[targetWordCursor + 1]);
+      if (previous.runes.length >= 4 &&
+          remaining == previous &&
+          !previous.startsWith(current) &&
+          !current.startsWith(previous)) {
         return;
       }
     }
+    // A correct partial word at a pause resembles the expected word;
+    // only flag when the speech clearly does not (wrong word attempt).
+    final currentRef = _getWordReference(targetWordCursor);
+    if (!_isWholeWordSubstitution(currentRef, remaining) &&
+        _skeletonSimilarity(currentRef, remaining) > 0.4) {
+      return;
+    }
     onEvent(WordMatchedEvent(
-      wordId: targetWordCursor, surahNumber: currentSurahNumber,
-      cleanAsr: '', isUncertain: true,
+      wordId: targetWordCursor,
+      surahNumber: currentSurahNumber,
+      cleanAsr: '',
+      isUncertain: true,
     ).toMap());
   }
 
@@ -173,12 +186,19 @@ class DictationSequencer {
     _pendingTail = null;
     _processSequence(forceFrontier: true);
     // Speech remains that matches nothing: it was an attempt at the
-    // pending word. Flag it tentative rather than leaving no verdict.
+    // pending word. A whole different word is red; speech still
+    // resembling the word (possible ASR garble) is tentative amber.
     if (targetWordCursor < _wordCount &&
         asrCharAnchor < currentSegmentAsrText.length &&
         currentSegmentAsrText.substring(asrCharAnchor).trim().length >= 3 &&
         !committedGreenWords.contains(targetWordCursor) &&
         !committedRedWords.contains(targetWordCursor)) {
+      if (_isWholeWordSubstitution(_getWordReference(targetWordCursor),
+          currentSegmentAsrText.substring(asrCharAnchor))) {
+        _commitRed(targetWordCursor, targetWordCursor);
+        targetWordCursor++;
+        return;
+      }
       _commitUncertain(
         targetWordCursor,
         WordMatchResult(
@@ -262,11 +282,9 @@ class DictationSequencer {
       // into a silent re-anchor, while mutashabihat (repeated/similar
       // verses) cannot pull the cursor ahead on a refrain alone.
       final int effectiveMaxSkip = max(config.maxSkipWords, 6);
-      for (
-        int skip = 0;
-        skip <= effectiveMaxSkip && targetWordCursor + skip < wordCount;
-        skip++
-      ) {
+      for (int skip = 0;
+          skip <= effectiveMaxSkip && targetWordCursor + skip < wordCount;
+          skip++) {
         final int startW = targetWordCursor + skip;
 
         // Inner loop: try single word first, then try merging with the next word (Wasl handling)
@@ -326,10 +344,22 @@ class DictationSequencer {
               }
 
               // 1. Skipped words: truly absent speech is a definite red.
-              // Speech was present but did not match (garbled attempt or
-              // ASR failure on a correct reading) is only tentative.
+              // Speech was present but did not match: if it is a whole
+              // different word (word-sized, consonant skeleton barely
+              // overlapping the expected word, and the following words
+              // then match cleanly) that is a whole-word substitution =
+              // red. Only speech that still resembles the expected word
+              // (ASR garble / acoustic confusion on a correct reading)
+              // stays tentative amber.
+              final String leadingSpeech = result.leadingSkipped > 0
+                  ? unconsumed.substring(
+                      0, min(result.leadingSkipped, unconsumed.length))
+                  : '';
+              final bool wholeWordWrong = result.leadingSkipped >= 3 &&
+                  _isWholeWordSubstitution(
+                      _getWordReference(targetWordCursor), leadingSpeech);
               for (int s = 0; s < skip; s++) {
-                if (result.leadingSkipped >= 3) {
+                if (result.leadingSkipped >= 3 && !wholeWordWrong) {
                   _commitUncertain(targetWordCursor + s, result);
                 } else {
                   _commitRed(targetWordCursor + s, startW);
@@ -342,9 +372,8 @@ class DictationSequencer {
               for (int m = 0; m < merge; m++) {
                 final w = startW + m;
                 _commitVerdict(w, result, unconsumed, unconsumedTs,
-                    insertedSpeech: skip == 0 && m == 0
-                        ? result.leadingSkipped
-                        : 0);
+                    insertedSpeech:
+                        skip == 0 && m == 0 ? result.leadingSkipped : 0);
               }
 
               asrCharAnchor += result.tokensConsumed;
@@ -397,7 +426,8 @@ class DictationSequencer {
         // Reread recovery (both modes): the reciter went back and repeated
         // earlier words (typically restarting the ayah). The forward-only
         // cursor could never follow that, so tracking desynced for good.
-        if (!waitingForPartial && _attemptRereadRewind(unconsumed, unconsumedTs)) {
+        if (!waitingForPartial &&
+            _attemptRereadRewind(unconsumed, unconsumedTs)) {
           continue;
         }
         // [AUTO RE-ANCHOR - LOSS OF TRACKING RECOVERY: START]
@@ -468,7 +498,8 @@ class DictationSequencer {
       if (result.pathCost > maxCost) continue;
 
       final int consumed = result.tokensConsumed;
-      final String rest = unconsumed.substring(min(consumed, unconsumed.length));
+      final String rest =
+          unconsumed.substring(min(consumed, unconsumed.length));
       final int refLen = wordBoundaries[w + 1] - wordBoundaries[w];
 
       double score;
@@ -789,13 +820,23 @@ class DictationSequencer {
   /// a tentative amber flag instead of a definitive red, and extra
   /// inserted speech before the word is tentative too (its attribution
   /// to this word is uncertain).
-  int _verdictTier(int w, WordMatchResult result, String slicedAsr,
-      int insertedSpeech) {
+  ({int tier, List<int> errorLetters, int letterCount}) _verdictTier(
+      int w, WordMatchResult result, String slicedAsr, int insertedSpeech) {
     final refStart = wordBoundaries[w];
     final refEnd = wordBoundaries[w + 1];
     final refLen = max(1, refEnd - refStart);
     int hardErrors = 0;
     double wordCost = 0.0;
+    // Consonant positions in reading order, for letter-level highlight.
+    final Map<int, int> consonantPos = {};
+    for (int i = refStart; i < refEnd; i++) {
+      final code = fullPhonemes.codeUnitAt(i);
+      if (!PhoneticCostEngine.isTashkeel(code)) {
+        consonantPos[i] = consonantPos.length;
+      }
+    }
+    final int letterCount = max(1, consonantPos.length);
+    final Set<int> errorLetters = {};
     for (final align in result.trace) {
       if (align.refIdx < refStart || align.refIdx >= refEnd) continue;
       final refCode = fullPhonemes.codeUnitAt(align.refIdx);
@@ -810,23 +851,92 @@ class DictationSequencer {
             !PhoneticCostEngine.isTashkeel(asrCode) &&
             !PhoneticCostEngine.isTashkeel(refCode)) {
           hardErrors++;
+          final pos = consonantPos[align.refIdx];
+          if (pos != null) errorLetters.add(pos);
         }
       } else if (align.opType == 'delete') {
         final cost = PhoneticCostEngine.getDeletionCost(
-            fullPhonemes, align.refIdx,
-            config.standardDeletionCost, config.acousticConfusionCost);
+            fullPhonemes,
+            align.refIdx,
+            config.standardDeletionCost,
+            config.acousticConfusionCost);
         wordCost += cost;
         if (cost >= 1.0 && !PhoneticCostEngine.isTashkeel(refCode)) {
           hardErrors++;
+          final pos = consonantPos[align.refIdx];
+          if (pos != null) errorLetters.add(pos);
         }
       }
     }
     final norm = wordCost / refLen;
-    if (hardErrors >= 2) return 2;
-    if (hardErrors >= 1 && norm >= 0.28) return 2;
-    if (norm > 0.34) return 2;
-    if (hardErrors >= 1 || norm > 0.30 || insertedSpeech >= 5) return 1;
-    return 0;
+    final letters = errorLetters.toList()..sort();
+    // Two or more hard consonant errors corroborate each other: the
+    // word as a whole is wrong = whole-word red. Exactly one hard error
+    // is a letter mistake: amber word, that letter red (tier 1 below).
+    if (hardErrors >= 2) {
+      return (tier: 2, errorLetters: const [], letterCount: letterCount);
+    }
+    if (hardErrors >= 1 && norm >= 0.28 && letterCount <= 3) {
+      return (tier: 2, errorLetters: const [], letterCount: letterCount);
+    }
+    if (norm > 0.34 && hardErrors >= 1) {
+      return (tier: 1, errorLetters: letters, letterCount: letterCount);
+    }
+    // Amber requires an actual hard consonant error. Vowel/harakat cost
+    // alone (norm) or extra inserted speech before a correctly-read word
+    // must not paint a correct word yellow.
+    if (hardErrors >= 1) {
+      return (tier: 1, errorLetters: letters, letterCount: letterCount);
+    }
+    return (tier: 0, errorLetters: const [], letterCount: letterCount);
+  }
+
+  /// Consonant skeleton: drop short vowels, collapse doubled letters
+  /// (shaddah/madd single-emission in CTC output).
+  static List<int> _skeleton(String s) {
+    final out = <int>[];
+    for (int i = 0; i < s.length; i++) {
+      final code = s.codeUnitAt(i);
+      if (PhoneticCostEngine.isTashkeel(code)) continue;
+      if (code < 0x0621 || code > 0x06FF) continue;
+      out.add(code);
+    }
+    return out;
+  }
+
+  /// True when [spoken] is a whole different word standing in for [ref]:
+  /// word-sized speech whose consonant skeleton shares at most 40% with
+  /// the expected word (counting acoustic confusions as shared, so ASR
+  /// garble of a correct reading stays amber). Speech containing the
+  /// expected word (an inserted extra word before it) is not a
+  /// substitution.
+  bool _isWholeWordSubstitution(String ref, String spoken) {
+    final r = _skeleton(ref);
+    final s = _skeleton(spoken);
+    if (r.length < 3 || s.length < 4) return false;
+    if (s.length < r.length * 0.55) return false;
+    if (s.length > r.length * 1.9) return false;
+    return _skeletonSimilarity(ref, spoken) <= 0.40;
+  }
+
+  double _skeletonSimilarity(String ref, String spoken) {
+    final r = _skeleton(ref);
+    final s = _skeleton(spoken);
+    if (r.isEmpty || s.isEmpty) return 0;
+    // LCS with confusion-tolerant equality.
+    final dp = List<int>.filled(s.length + 1, 0);
+    for (int i = 1; i <= r.length; i++) {
+      int prev = 0;
+      for (int j = 1; j <= s.length; j++) {
+        final tmp = dp[j];
+        final bool eq = PhoneticCostEngine.getSubstitutionCost(
+                s[j - 1], r[i - 1], config.acousticConfusionCost) <
+            1.0;
+        dp[j] = eq ? prev + 1 : max(dp[j], dp[j - 1]);
+        prev = tmp;
+      }
+    }
+    return dp[s.length] / r.length;
   }
 
   void _commitVerdict(
@@ -836,9 +946,11 @@ class DictationSequencer {
     List<double> slicedTs, {
     int insertedSpeech = 0,
   }) {
-    final tier = _verdictTier(w, result, slicedAsr, insertedSpeech);
+    final verdict = _verdictTier(w, result, slicedAsr, insertedSpeech);
+    final tier = verdict.tier;
     if (tier == 1) {
-      _commitUncertain(w, result);
+      _commitUncertain(w, result,
+          errorLetters: verdict.errorLetters, letterCount: verdict.letterCount);
       return;
     }
     if (tier == 2) {
@@ -872,7 +984,8 @@ class DictationSequencer {
   /// Tentative flag: possible mistake or ASR mishearing. Advances like a
   /// commit (tracked with greens for reread clearing) but renders amber,
   /// never as a definitive red.
-  void _commitUncertain(int w, WordMatchResult result) {
+  void _commitUncertain(int w, WordMatchResult result,
+      {List<int> errorLetters = const [], int letterCount = 0}) {
     if (committedGreenWords.contains(w) || committedRedWords.contains(w)) {
       return;
     }
@@ -890,6 +1003,8 @@ class DictationSequencer {
         isRed: false,
         isNeutral: false,
         isUncertain: true,
+        errorLetters: errorLetters.isEmpty ? null : errorLetters,
+        wordLetterCount: letterCount,
       ).toMap(),
     );
   }
@@ -948,7 +1063,8 @@ class DictationSequencer {
       ).toMap(),
     );
 
-    if (w + 1 < wordBoundaries.length && wordBoundaries[w + 1] - 1 < fullPhonemes.length) {
+    if (w + 1 < wordBoundaries.length &&
+        wordBoundaries[w + 1] - 1 < fullPhonemes.length) {
       lastMatchedPhoneme = fullPhonemes[wordBoundaries[w + 1] - 1];
     }
   }
@@ -1024,7 +1140,8 @@ class DictationSequencer {
                 align.predIdx < asrText.length) {
               final int asrCode = asrText.codeUnitAt(align.predIdx);
               final int refCode = fullPhonemes.codeUnitAt(align.refIdx);
-              coreCost += PhoneticCostEngine.getSubstitutionCost(asrCode, refCode);
+              coreCost +=
+                  PhoneticCostEngine.getSubstitutionCost(asrCode, refCode);
             } else {
               coreCost += config.standardInsertionCost;
             }

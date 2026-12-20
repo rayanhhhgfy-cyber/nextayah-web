@@ -213,18 +213,26 @@ class HighlightingController extends rq.HighlightingController {
   // Local-only pause hints; never merge these into remote verdict snapshots.
   final Set<int> _uncertainWords = {};
 
+  /// Letter-level mistakes: word key -> (error consonant positions,
+  /// word consonant count). Rendered as amber word, red letter(s).
+  final Map<int, ({List<int> letters, int count})> _errorLetters = {};
+
+  ({List<int> letters, int count})? errorLettersFor(
+          int surah, int ayah, int wordIndex) =>
+      _errorLetters[QuranCoordinate.packWordKey(surah, ayah, wordIndex)];
+
   /// A tentative local-ASR correction, not a confidence-calibrated verdict.
   /// Remote and playback highlights do not use this callback.
   void Function(int surah, int ayah, int wordIndex)? onPossibleCorrection;
 
   /// New local tracker observations; these are not verified recitation errors.
-  void Function(int surah, int ayah, int wordIndex, int status)? onLocalWordObservation;
+  void Function(int surah, int ayah, int wordIndex, int status)?
+      onLocalWordObservation;
 
   // Remote Maglis state
   int _remoteTargetSurah = 0;
   int? _remoteActiveWord;
   bool _isRemoteReciting = false;
-
 
   // Manual selection state
   int _manualTargetSurah = 0;
@@ -275,7 +283,9 @@ class HighlightingController extends rq.HighlightingController {
     onUncertainWord = _handleUncertainWord;
   }
 
-  void _handleUncertainWord(int surah, int ayah, int phonemeWord, bool uncertain) {
+  void _handleUncertainWord(
+      int surah, int ayah, int phonemeWord, bool uncertain,
+      {List<int>? errorLetters, int wordLetterCount = 0}) {
     if (isAudioActive || isRemoteReciting || _isRetargeting) return;
     final verse = repository.getVerse(surah, ayah);
     if (verse == null) return;
@@ -284,17 +294,30 @@ class HighlightingController extends rq.HighlightingController {
       if (mapped != phonemeWord) continue;
       final key = QuranCoordinate.packWordKey(surah, ayah, w);
       if (uncertain) {
-        if (_store.getWordStatus(surah, ayah, w) != 0 || !_uncertainWords.add(key)) continue;
+        if (errorLetters != null && errorLetters.isNotEmpty) {
+          _errorLetters[key] = (letters: errorLetters, count: wordLetterCount);
+        }
+        if (_store.getWordStatus(surah, ayah, w) != 0 ||
+            !_uncertainWords.add(key)) {
+          if (errorLetters != null && errorLetters.isNotEmpty) {
+            globalRevision.value++;
+            notifyListeners();
+          }
+          continue;
+        }
         onLocalWordObservation?.call(surah, ayah, w, 5);
         AppState.instance.showBanner(const AppBannerInfo(
           id: 'pause_uncertain_word',
-          messageEn: 'Unclear match at the highlighted word. Try it again; this is not a confirmed mistake.',
-          messageAr: 'التطابق غير واضح عند الكلمة المميزة. حاول قراءتها مجدداً؛ هذا ليس خطأً مؤكداً.',
+          messageEn:
+              'Unclear match at the highlighted word. Try it again; this is not a confirmed mistake.',
+          messageAr:
+              'التطابق غير واضح عند الكلمة المميزة. حاول قراءتها مجدداً؛ هذا ليس خطأً مؤكداً.',
           icon: Icons.help_outline_rounded,
           isWarning: true,
           customDuration: Duration(seconds: 6),
         ));
       } else if (_uncertainWords.remove(key)) {
+        _errorLetters.remove(key);
         onLocalWordObservation?.call(surah, ayah, w, 0);
       } else {
         continue;
@@ -492,11 +515,13 @@ class HighlightingController extends rq.HighlightingController {
   }) async {
     _manualTargetSurah = surah;
     if (!preserveOtherSurahStates) {
-      _uncertainWords.removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 != surah);
+      _uncertainWords
+          .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 != surah);
       _store.clearAllExceptSurah(surah);
     }
     if (clearTargetSurah) {
-      _uncertainWords.removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
+      _uncertainWords
+          .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
       _store.clearSurah(surah);
     }
     // Merge window: the package writes transient coordinates mid-merge;
@@ -518,7 +543,8 @@ class HighlightingController extends rq.HighlightingController {
       {bool Function()? stillActive}) async {
     _beginRetarget();
     try {
-      final ok = await super.reanchorLive(surah, ayah, stillActive: stillActive);
+      final ok =
+          await super.reanchorLive(surah, ayah, stillActive: stillActive);
       if (ok) {
         _manualTargetSurah = surah;
         _lastIngestedCoordinate = null;
@@ -709,7 +735,10 @@ class HighlightingController extends rq.HighlightingController {
     final s = surah ?? targetSurah;
     final st = _store.getWordStatus(s, ayah, wordIndex);
     if (st > 0) return st;
-    return _uncertainWords.contains(QuranCoordinate.packWordKey(s, ayah, wordIndex)) ? 5 : null;
+    return _uncertainWords
+            .contains(QuranCoordinate.packWordKey(s, ayah, wordIndex))
+        ? 5
+        : null;
   }
 
   @override
@@ -726,7 +755,8 @@ class HighlightingController extends rq.HighlightingController {
   /// O(1) check: the store's per-ayah highlight count. All verdicts are
   /// saved at their ingestion point, so there is nothing to scan.
   bool hasAyahHighlights(int surah, int ayah) =>
-      _store.hasAyahHighlights(surah, ayah) || _uncertainWords.any((key) {
+      _store.hasAyahHighlights(surah, ayah) ||
+      _uncertainWords.any((key) {
         final coordinate = QuranCoordinate.unpackWordKey(key);
         return coordinate.$1 == surah && coordinate.$2 == ayah;
       });
@@ -1109,7 +1139,8 @@ class HighlightingController extends rq.HighlightingController {
 
   @override
   void clearHighlightsForSurah(int surah) {
-    _uncertainWords.removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
+    _uncertainWords
+        .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
     _store.clearSurah(surah);
     super.clearHighlightsForSurah(surah);
     globalRevision.value++;
@@ -1227,7 +1258,10 @@ class QuranHighlightPalette {
     if (_memoSig == sig) return _memoPalette!;
     final palette = QuranHighlightPalette(
       greenBand: colors.green.withValues(alpha: isDark ? 0.18 : 0.14),
-      yellowBand: colors.warning.withValues(alpha: isDark ? 0.18 : 0.20), // 0.14→0.20: amber on warm linen at 14% was near-invisible
+      yellowBand: colors.warning.withValues(
+          alpha: isDark
+              ? 0.18
+              : 0.20), // 0.14→0.20: amber on warm linen at 14% was near-invisible
       redBand: colors.red.withValues(alpha: isDark ? 0.18 : 0.14),
       leadWordBand:
           colors.wordHighlight.withValues(alpha: isDark ? 0.20 : 0.18),

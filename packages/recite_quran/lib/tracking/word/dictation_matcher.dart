@@ -66,10 +66,10 @@ class PhoneticCostEngine {
   // ── 1. Zero-Cost Tajweed & Auxiliary Markers ──
   static bool _isZeroCostMarker(int codeUnit) {
     return codeUnit == 0x0686 || // 'ڇ' - Qalqalah release burst
-           codeUnit == 0x06DC || // 'ۜ' - Sakt
-           codeUnit == 0x0619 || // 'ؙ' - Ishmam
-           codeUnit == 0x06EA || // '۪' - Imalah
-           codeUnit == 0x0640;   // 'ـ' - Tatweel
+        codeUnit == 0x06DC || // 'ۜ' - Sakt
+        codeUnit == 0x0619 || // 'ؙ' - Ishmam
+        codeUnit == 0x06EA || // '۪' - Imalah
+        codeUnit == 0x0640; // 'ـ' - Tatweel
   }
 
   // ── 2. Interchangeable Quranic Glyphs (Cost = 0.0) ──
@@ -89,7 +89,7 @@ class PhoneticCostEngine {
     if (asrCode == 0x064A && refCode == 0x06E6) return true; // ي <-> ۦ (Yaa)
 
     if (_isHamzaVariant(asrCode) && _isHamzaVariant(refCode)) return true;
-    
+
     // Ta-Marbuta (ة) can sound like Haa (ه) or Taa (ت), but Haa and Taa cannot match each other!
     if (asrCode == 0x0629 && refCode == 0x0647) return true; // ة <-> ه
     if (asrCode == 0x062A && refCode == 0x0629) return true; // ت <-> ة
@@ -98,7 +98,11 @@ class PhoneticCostEngine {
   }
 
   static bool _isHamzaVariant(int code) =>
-      code == 0x0621 || code == 0x0622 || code == 0x0623 || code == 0x0625 || code == 0x0672;
+      code == 0x0621 ||
+      code == 0x0622 ||
+      code == 0x0623 ||
+      code == 0x0625 ||
+      code == 0x0672;
 
   // ── 3. Model Acoustic Confusion Matrix (Cost = 0.25) ──
   static bool _isAcousticConfusion(int asrCode, int refCode) {
@@ -123,7 +127,9 @@ class PhoneticCostEngine {
 
       // Consonant acoustic confusions
       case 0x062A: // ت
-        return refCode == 0x0637 || refCode == 0x062B; // ط, ث
+        return refCode == 0x0637 ||
+            refCode == 0x062B ||
+            refCode == 0x062F; // ط, ث, د
       case 0x062B: // ث
         return refCode == 0x0633; // س
       case 0x062C: // ج
@@ -155,7 +161,11 @@ class PhoneticCostEngine {
 
   // ── 5. Madd / Long Vowels (ا, و, ي, ۥ, ۦ) ──
   static bool isMaddVowel(int code) =>
-      code == 0x0627 || code == 0x0648 || code == 0x064A || code == 0x06E5 || code == 0x06E6;
+      code == 0x0627 ||
+      code == 0x0648 ||
+      code == 0x064A ||
+      code == 0x06E5 ||
+      code == 0x06E6;
 
   // ── 5. Substitution Cost Evaluation ──
   static double getSubstitutionCost(
@@ -193,7 +203,8 @@ class PhoneticCostEngine {
     double standardDeletionCost = 1.0,
     double acousticConfusionCost = 0.25,
   ]) {
-    if (gRefIdx < 0 || gRefIdx >= fullPhonemes.length) return standardDeletionCost;
+    if (gRefIdx < 0 || gRefIdx >= fullPhonemes.length)
+      return standardDeletionCost;
     final int code = fullPhonemes.codeUnitAt(gRefIdx);
 
     if (_isZeroCostMarker(code)) return 0.0;
@@ -249,7 +260,7 @@ class QuranDictationMatcher {
   //             with no early breaks, no tail drainage, and no shield).
   // When TRUE:  Commits words >= 4 phonemes immediately when recognized
   //             (1-2s faster on words with prolonged Madd vowels).
-  
+
   Float64List _dp = Float64List(2048);
   Uint8List _bt = Uint8List(2048);
 
@@ -407,7 +418,8 @@ class QuranDictationMatcher {
     for (int j = 0; j < n; j++) {
       final int code = fullPhonemes.codeUnitAt(refStart + j);
       if (PhoneticCostEngine._isZeroCostMarker(code)) continue;
-      if (j > 0 && code == fullPhonemes.codeUnitAt(refStart + j - 1) &&
+      if (j > 0 &&
+          code == fullPhonemes.codeUnitAt(refStart + j - 1) &&
           PhoneticCostEngine.isMaddVowel(code)) {
         continue;
       }
@@ -435,7 +447,8 @@ class QuranDictationMatcher {
     //               exact match (`norm < bestCost` and break on `bestCost == 0.0`),
     //               saving 1-2 seconds of waiting for lingering Madd/Waqf vowels.
     // -------------------------------------------------------------------------
-    final bool allowEarlyBreak = config.enableEarlyMatching && !isTajweed && effN >= 4;
+    final bool allowEarlyBreak =
+        config.enableEarlyMatching && !isTajweed && effN >= 4;
     for (int i = 1; i <= m; i++) {
       final double norm = dp[i * stride + n] / effN;
       if (norm <= threshold) {
@@ -472,8 +485,9 @@ class QuranDictationMatcher {
       // 1. Check all trailing deletions at the stream frontier
       while (curJ > 0 && curI == bestI && bt[curI * stride + curJ] == 1) {
         final int rCode = fullPhonemes.codeUnitAt(refStart + curJ - 1);
-        final bool isRepeated = curJ > 1 && rCode == fullPhonemes.codeUnitAt(refStart + curJ - 2);
-        
+        final bool isRepeated =
+            curJ > 1 && rCode == fullPhonemes.codeUnitAt(refStart + curJ - 2);
+
         // If the trailing deleted character is a core non-repeated consonant, the word is incomplete.
         if (!PhoneticCostEngine.isTashkeel(rCode) &&
             !PhoneticCostEngine._isZeroCostMarker(rCode) &&
@@ -496,7 +510,8 @@ class QuranDictationMatcher {
         if (PhoneticCostEngine.isTashkeel(asrCode) &&
             PhoneticCostEngine.isTashkeel(refCode)) {
           isPartial = false;
-        } else if (PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) >= 1.0) {
+        } else if (PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) >=
+            1.0) {
           isPartial = true;
         }
       }
@@ -508,23 +523,30 @@ class QuranDictationMatcher {
       // spoken. Wait rather than commit a verdict on half a word.
       int ci = bestI, cj = n, coreDeletions = 0, totalDeletions = 0;
       while (cj > 0 && ci >= 0) {
-        if (ci == 0) { cj--; continue; }
+        if (ci == 0) {
+          cj--;
+          continue;
+        }
         final int op = bt[ci * stride + cj];
-        if (op == 0) { ci--; cj--; }
-        else if (op == 1) {
+        if (op == 0) {
+          ci--;
+          cj--;
+        } else if (op == 1) {
           totalDeletions++;
           final int rCode = fullPhonemes.codeUnitAt(refStart + cj - 1);
           if (!PhoneticCostEngine.isTashkeel(rCode) &&
               !PhoneticCostEngine._isZeroCostMarker(rCode) &&
               !PhoneticCostEngine.isMaddVowel(rCode) &&
-              !(cj > 1 && rCode == fullPhonemes.codeUnitAt(refStart + cj - 2))) {
+              !(cj > 1 &&
+                  rCode == fullPhonemes.codeUnitAt(refStart + cj - 2))) {
             coreDeletions++;
           }
           cj--;
-        } else { ci--; }
+        } else {
+          ci--;
+        }
       }
-      if (coreDeletions >= 2 ||
-          (coreDeletions >= 1 && totalDeletions >= 3)) {
+      if (coreDeletions >= 2 || (coreDeletions >= 1 && totalDeletions >= 3)) {
         isPartial = true;
       }
     }
@@ -548,7 +570,7 @@ class QuranDictationMatcher {
         if (isPartial) break;
       }
     }
-    
+
     if (isPartial) {
       return const WordMatchResult(
         pathCost: 0.0,
@@ -591,7 +613,8 @@ class QuranDictationMatcher {
       if (op == 0) {
         final int asrCode = asrText.codeUnitAt(ci - 1);
         final int refCode = fullPhonemes.codeUnitAt(gRef);
-        final bool isMatch = PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) == 0.0;
+        final bool isMatch =
+            PhoneticCostEngine.getSubstitutionCost(asrCode, refCode) == 0.0;
         rawTrace.add(
           PhonemeGroupAlignment(
             opType: isMatch ? 'match' : 'replace',
@@ -609,7 +632,8 @@ class QuranDictationMatcher {
         cj--;
       } else {
         rawTrace.add(
-          PhonemeGroupAlignment(opType: 'insert', refIdx: gRef, predIdx: ci - 1),
+          PhonemeGroupAlignment(
+              opType: 'insert', refIdx: gRef, predIdx: ci - 1),
         );
         ci--;
       }

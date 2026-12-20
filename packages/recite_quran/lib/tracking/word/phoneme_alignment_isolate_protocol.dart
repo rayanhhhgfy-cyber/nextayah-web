@@ -37,8 +37,7 @@ sealed class IsolateCommand {
 
       case 'sync_stream':
         return SyncStreamCommand(
-          asrText:
-              map['text'] as String? ??
+          asrText: map['text'] as String? ??
               (map['tokens'] as List?)?.join('') ??
               '',
           timestamps: (map['timestamps'] as List?)
@@ -70,8 +69,8 @@ sealed class IsolateCommand {
           config: TrackerConfig(
             recitationSpeed:
                 RecitationSpeed.fromName(map['recitationSpeed'] as String?),
-            matchingStrictness:
-                MatchingStrictness.fromName(map['matchingStrictness'] as String?),
+            matchingStrictness: MatchingStrictness.fromName(
+                map['matchingStrictness'] as String?),
             enableEarlyMatching: map['enableEarlyMatching'] as bool? ?? true,
             enableAutoReanchor: map['enableAutoReanchor'] as bool? ?? false,
             reanchorStallThreshold: map['reanchorStallThreshold'] as int? ?? 24,
@@ -108,17 +107,17 @@ class SetSurahReferenceCommand extends IsolateCommand {
 
   @override
   Map<String, dynamic> toMap() => {
-    'command': 'set_surah_reference',
-    'phonemes': fullPhonemes,
-    'boundaries': boundaries,
-    'surahNumber': surahNumber,
-    'isTajweed': isTajweed,
-    'forceClear': forceClear,
-    'startGlobalWord': startGlobalWord,
-    'wordRules': wordRules
-        ?.map((list) => list.map((r) => r.toMap()).toList())
-        .toList(),
-  };
+        'command': 'set_surah_reference',
+        'phonemes': fullPhonemes,
+        'boundaries': boundaries,
+        'surahNumber': surahNumber,
+        'isTajweed': isTajweed,
+        'forceClear': forceClear,
+        'startGlobalWord': startGlobalWord,
+        'wordRules': wordRules
+            ?.map((list) => list.map((r) => r.toMap()).toList())
+            .toList(),
+      };
 }
 
 class SyncStreamCommand extends IsolateCommand {
@@ -136,12 +135,12 @@ class SyncStreamCommand extends IsolateCommand {
 
   @override
   Map<String, dynamic> toMap() => {
-    'command': 'sync_stream',
-    'text': asrText,
-    'timestamps': timestamps,
-    'is_new_segment': isNewSegment,
-    'ayah_number': ayahNumber,
-  };
+        'command': 'sync_stream',
+        'text': asrText,
+        'timestamps': timestamps,
+        'is_new_segment': isNewSegment,
+        'ayah_number': ayahNumber,
+      };
 }
 
 /// Request a tentative review of unmatched speech at a detected pause.
@@ -164,9 +163,9 @@ class JumpToWordCommand extends IsolateCommand {
 
   @override
   Map<String, dynamic> toMap() => {
-    'command': 'jump_to_word',
-    'global_word_index': globalWordIndex,
-  };
+        'command': 'jump_to_word',
+        'global_word_index': globalWordIndex,
+      };
 }
 
 class SetTajweedModeCommand extends IsolateCommand {
@@ -175,9 +174,9 @@ class SetTajweedModeCommand extends IsolateCommand {
 
   @override
   Map<String, dynamic> toMap() => {
-    'command': 'set_tajweed_mode',
-    'is_tajweed': isTajweed,
-  };
+        'command': 'set_tajweed_mode',
+        'is_tajweed': isTajweed,
+      };
 }
 
 class UpdateTrackerConfigCommand extends IsolateCommand {
@@ -186,13 +185,13 @@ class UpdateTrackerConfigCommand extends IsolateCommand {
 
   @override
   Map<String, dynamic> toMap() => {
-    'command': 'update_config',
-    'recitationSpeed': config.recitationSpeed.name,
-    'matchingStrictness': config.matchingStrictness.name,
-    'enableEarlyMatching': config.enableEarlyMatching,
-    'enableAutoReanchor': config.enableAutoReanchor,
-    'reanchorStallThreshold': config.reanchorStallThreshold,
-  };
+        'command': 'update_config',
+        'recitationSpeed': config.recitationSpeed.name,
+        'matchingStrictness': config.matchingStrictness.name,
+        'enableEarlyMatching': config.enableEarlyMatching,
+        'enableAutoReanchor': config.enableAutoReanchor,
+        'reanchorStallThreshold': config.reanchorStallThreshold,
+      };
 }
 
 class StopIsolateCommand extends IsolateCommand {
@@ -223,6 +222,10 @@ sealed class IsolateEvent {
           isRed: map['is_red'] as bool? ?? false,
           isNeutral: map['is_neutral'] as bool? ?? false,
           isUncertain: map['is_uncertain'] as bool? ?? false,
+          errorLetters: (map['error_letters'] as List?)
+              ?.map((e) => (e as num).toInt())
+              .toList(),
+          wordLetterCount: (map['word_letter_count'] as num?)?.toInt() ?? 0,
         );
 
       case 'debug':
@@ -247,6 +250,15 @@ class WordMatchedEvent extends IsolateEvent {
   final bool isNeutral;
   final bool isUncertain;
 
+  /// Consonant positions (0-based, in reading order) inside the word that
+  /// were misread, for letter-level highlighting: those letters render
+  /// red, the rest of the word amber. Empty/null = whole-word verdict.
+  final List<int>? errorLetters;
+
+  /// Number of consonant letters in the reference word (denominator for
+  /// [errorLetters] positions).
+  final int wordLetterCount;
+
   const WordMatchedEvent({
     required this.wordId,
     this.surahNumber = 0,
@@ -256,20 +268,24 @@ class WordMatchedEvent extends IsolateEvent {
     this.isRed = false,
     this.isNeutral = false,
     this.isUncertain = false,
+    this.errorLetters,
+    this.wordLetterCount = 0,
   });
 
   @override
   Map<String, dynamic> toMap() => {
-    'event': 'highlight',
-    'word_id': wordId,
-    'surah_number': surahNumber,
-    'score': score,
-    'clean_asr': cleanAsr,
-    'tajweed_errors': tajweedErrors,
-    'is_red': isRed,
-    'is_neutral': isNeutral,
-    'is_uncertain': isUncertain,
-  };
+        'event': 'highlight',
+        'word_id': wordId,
+        'surah_number': surahNumber,
+        'score': score,
+        'clean_asr': cleanAsr,
+        'tajweed_errors': tajweedErrors,
+        'is_red': isRed,
+        'is_neutral': isNeutral,
+        'is_uncertain': isUncertain,
+        'error_letters': errorLetters,
+        'word_letter_count': wordLetterCount,
+      };
 }
 
 class DebugLogEvent extends IsolateEvent {
@@ -280,8 +296,8 @@ class DebugLogEvent extends IsolateEvent {
 
   @override
   Map<String, dynamic> toMap() => {
-    'event': 'debug',
-    'message': message,
-    'asr_buffer': asrBuffer,
-  };
+        'event': 'debug',
+        'message': message,
+        'asr_buffer': asrBuffer,
+      };
 }

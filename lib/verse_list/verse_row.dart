@@ -261,8 +261,9 @@ class _VerseRowState extends State<VerseRow> {
 
     // Fast check: If this verse is far away from the active ayah and was not previously active/listening,
     // skip recomputation completely.
-    final bool isNear = (myAyah >= effectiveActive - 1 && myAyah <= effectiveActive + 1) ||
-        (widget.controller.audioAyah == myAyah);
+    final bool isNear =
+        (myAyah >= effectiveActive - 1 && myAyah <= effectiveActive + 1) ||
+            (widget.controller.audioAyah == myAyah);
     if (!isNear && !_isListeningToController && _lastFingerprint != -1) {
       return;
     }
@@ -523,10 +524,12 @@ class _VerseRowState extends State<VerseRow> {
         final bool isTajweedMode = app.currentMode == AppMode.tajweed;
         if (isTajweedMode || isBlurEffective) {
           for (int i = 0; i < wordCount; i++) {
-            if (isTajweedMode && ctrl.isWordYellow(ayah, i, surah: widget.verse.surah)) {
+            if (isTajweedMode &&
+                ctrl.isWordYellow(ayah, i, surah: widget.verse.surah)) {
               wHash = wHash * 31 + (i + 1) * 7;
             }
-            if (isBlurEffective && ctrl.isWordRead(ayah, i, surah: widget.verse.surah)) {
+            if (isBlurEffective &&
+                ctrl.isWordRead(ayah, i, surah: widget.verse.surah)) {
               wHash = wHash * 31 + (i + 1) * 17;
             }
           }
@@ -957,9 +960,7 @@ class _ActiveWordHighlightPainter extends CustomPainter {
     required this.isRecording,
     required this.isActive,
     required this.getWordLayout,
-  }) : super(
-            repaint:
-                (isActive || isAudioMode) ? controller : null);
+  }) : super(repaint: (isActive || isAudioMode) ? controller : null);
 
   static final Paint _greenPaint = Paint()..style = PaintingStyle.fill;
   static final Paint _yellowPaint = Paint()..style = PaintingStyle.fill;
@@ -1012,8 +1013,7 @@ class _ActiveWordHighlightPainter extends CustomPainter {
         ) ??
         -1;
 
-    final bool isCompleted =
-        controller.completedAyahsFor(surah).contains(ayah);
+    final bool isCompleted = controller.completedAyahsFor(surah).contains(ayah);
     final bool hasHighlights = (activeIndex >= 0) ||
         isCompleted ||
         controller.hasAyahHighlights(surah, ayah);
@@ -1025,8 +1025,8 @@ class _ActiveWordHighlightPainter extends CustomPainter {
     int getHighlightState(int i) {
       final s = controller.getWordStatus(ayah, i, surah: surah);
       if (s == null || s == 4) return 0;
-      if (s == 3 || s == 5) return 2; // uncalibrated flags use warning color
-      return s; // 1: green, 2: yellow, 3: red
+      if (s == 5) return 2; // tentative / letter mistake: amber band
+      return s; // 1: green, 2: yellow, 3: red (whole word wrong)
     }
 
     final palette = QuranHighlightPalette.fromTheme(
@@ -1039,7 +1039,8 @@ class _ActiveWordHighlightPainter extends CustomPainter {
     _activePaint.color = palette.leadWordBand;
 
     Paint getPaintForState(int state, bool isActiveWord) {
-      if (state == 2) return _yellowPaint; // keep a tentative hint visible at the current word
+      if (state == 2)
+        return _yellowPaint; // keep a tentative hint visible at the current word
       if (isActiveWord) return _activePaint;
       if (state == 1) return _greenPaint;
       return _redPaint;
@@ -1146,6 +1147,31 @@ class _ActiveWordHighlightPainter extends CustomPainter {
         bottomRight: span.flatRight ? Radius.zero : const Radius.circular(5.0),
       );
       canvas.drawRRect(rrect, getPaintForState(span.state, span.isActive));
+    }
+
+    // Letter-level mistakes: red slice over the wrong letter(s) of the
+    // amber word (RTL: first letter rightmost). Band overlay only, so
+    // the shaped text above it is untouched.
+    for (int i = 0; i < words.length; i++) {
+      if (controller.getWordStatus(ayah, i, surah: surah) != 5) continue;
+      final err = controller.errorLettersFor(surah, ayah, i);
+      if (err == null || err.count <= 0) continue;
+      final rects = layout.getWordLineRects(i);
+      if (rects.isEmpty) continue;
+      final r = rects.first;
+      final double sliceW = (r.right - r.left) / err.count;
+      for (final pos in err.letters) {
+        if (pos < 0 || pos >= err.count) continue;
+        final double sliceRight = r.right - pos * sliceW;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTRB(
+                sliceRight - sliceW, r.top - 1.5, sliceRight, r.bottom + 1.5),
+            const Radius.circular(4.0),
+          ),
+          _redPaint,
+        );
+      }
     }
 
     _poolCount = startPoolIdx;

@@ -123,8 +123,12 @@ class _MushafViewState extends State<MushafView>
     int rev,
     bool recording,
   })? _lastUnderlayState;
-  ({bool buffering, bool playing, int? surah, int? ayah})?
-      _lastAudioOverlayState;
+  ({
+    bool buffering,
+    bool playing,
+    int? surah,
+    int? ayah
+  })? _lastAudioOverlayState;
 
   List<int> _lastHiddenWords = const [];
   bool _hasMasks = false;
@@ -288,7 +292,8 @@ class _MushafViewState extends State<MushafView>
       final ctrl = widget.controller;
       final (int activeSurah, int? activeAyah) = ctrl.recitationCoordinate;
       if (ctrl.isCoordinateSettled &&
-          (activeSurah != _lastHandledSurah || activeAyah != _lastHandledAyah)) {
+          (activeSurah != _lastHandledSurah ||
+              activeAyah != _lastHandledAyah)) {
         _onActiveAyahChanged();
       }
       if (_needsSyncAfterModal) {
@@ -778,20 +783,21 @@ class _MushafViewState extends State<MushafView>
       if (currentIndex != targetIndex) {
         _isProgrammaticScroll = true;
         final distance = (currentIndex - targetIndex).abs();
-        final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+        final reduceMotion =
+            MediaQuery.maybeOf(context)?.disableAnimations ?? false;
         if (animated && !reduceMotion && distance <= 2) {
           _pageController
               .animateToPage(
-                targetIndex,
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-              )
+            targetIndex,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
               .whenComplete(() {
-                if (mounted && navigationEpoch == _pageNavigationEpoch) {
-                  _isProgrammaticScroll = false;
-                  if (_currentPage == clamped) _settleOnPage(clamped);
-                }
-              });
+            if (mounted && navigationEpoch == _pageNavigationEpoch) {
+              _isProgrammaticScroll = false;
+              if (_currentPage == clamped) _settleOnPage(clamped);
+            }
+          });
           return;
         } else {
           _pageController.jumpToPage(targetIndex);
@@ -1048,14 +1054,15 @@ class _MushafViewState extends State<MushafView>
     final isDark = app.isDarkMode;
     final neutralRingColor = isDark
         ? const Color(0xFF94A3B8).withValues(alpha: 0.30)
-        : const Color(0xFF64748B).withValues(alpha: 0.35);
+        : const Color(0xFF81C784);
 
     MushafOverlays.paintAyahMarks(
       canvas,
       page,
       layout,
       app: app,
-      surfaceColor: MushafPalette.of(isDark).paper,
+      surfaceColor:
+          isDark ? MushafPalette.of(isDark).paper : const Color(0xFFC8E6C9),
       goldColor: MushafPalette.of(isDark).gold,
       neutralRingColor: neutralRingColor,
       paintNeutral: true,
@@ -1164,8 +1171,7 @@ class _MushafViewState extends State<MushafView>
             // margin), and on desktop is a centered page of at most 800px
             // on the emerald desk — never a narrow column in a black void.
             final double pageContainerWidth = isWideScreen
-                ? math.min(
-                    math.min(constraints.maxWidth - 48.0, 800.0),
+                ? math.min(math.min(constraints.maxWidth - 48.0, 800.0),
                     usableHeight * 0.74)
                 : constraints.maxWidth - 16.0;
 
@@ -1215,8 +1221,7 @@ class _MushafViewState extends State<MushafView>
                             borderRadius: BorderRadius.circular(6),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
-                                if (notification
-                                    is ScrollStartNotification) {
+                                if (notification is ScrollStartNotification) {
                                   MushafProvider
                                       .instance.isPageScrolling.value = true;
                                 } else if (notification
@@ -1256,8 +1261,7 @@ class _MushafViewState extends State<MushafView>
                       width: pageContainerWidth,
                       child: IgnorePointer(
                         child: ValueListenableBuilder<int>(
-                          valueListenable:
-                              AppState.instance.currentMushafPage,
+                          valueListenable: AppState.instance.currentMushafPage,
                           builder: (context, currentPage, _) {
                             final int page =
                                 currentPage > 0 ? currentPage : _currentPage;
@@ -1278,18 +1282,16 @@ class _MushafViewState extends State<MushafView>
                               children: [
                                 Positioned(
                                   top: 21,
-                                  right: 26,
+                                  left: 26,
                                   child: Text(
-                                    surahName.isEmpty
-                                        ? ''
-                                        : 'سورة $surahName',
+                                    surahName,
                                     textScaler: TextScaler.noScaling,
                                     style: headStyle,
                                   ),
                                 ),
                                 Positioned(
                                   top: 21,
-                                  left: 26,
+                                  right: 26,
                                   child: Text(
                                     'الجزء ${QuranTypography.toArabicDigits(juz)}',
                                     textScaler: TextScaler.noScaling,
@@ -1298,55 +1300,14 @@ class _MushafViewState extends State<MushafView>
                                 ),
                                 if (widget.showBottomPageNumber)
                                   Positioned(
-                                    bottom: 6,
-                                    left: 0,
-                                    right: 0,
-                                    child: Center(
-                                      child: Container(
-                                        width: 34,
-                                        height: 34,
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: pal.paper,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                              color: pal.gold, width: 1.4),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: pal.gold
-                                                  .withValues(alpha: 0.35),
-                                              blurRadius: 6,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Container(
-                                          width: 27,
-                                          height: 27,
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: pal.gold
-                                                  .withValues(alpha: 0.55),
-                                              width: 0.8,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            QuranTypography.toArabicDigits(
-                                                page),
-                                            textDirection: TextDirection.rtl,
-                                            textScaler: TextScaler.noScaling,
-                                            style: TextStyle(
-                                              fontFamily: 'cairo',
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: pal.ink,
-                                              height: 1.0,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
+                                    bottom: 10,
+                                    left: page.isEven ? 26 : null,
+                                    right: page.isOdd ? 26 : null,
+                                    child: Text(
+                                      QuranTypography.toArabicDigits(page),
+                                      textDirection: TextDirection.rtl,
+                                      textScaler: TextScaler.noScaling,
+                                      style: headStyle.copyWith(fontSize: 15),
                                     ),
                                   ),
                               ],
@@ -1396,12 +1357,19 @@ class _MushafPageItem extends StatefulWidget {
   final int pageNum;
   final bool isCurrent;
   final QvpViewController viewCtrl;
-  final void Function(BuildContext context, QvpPage page, int wordIndex) onWordTap;
+  final void Function(BuildContext context, QvpPage page, int wordIndex)
+      onWordTap;
   final void Function(QvpDecorationInfo dec) onDecorationTap;
-  final void Function(ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? staticUnderlay;
-  final void Function(ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? underlay;
-  final void Function(ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? staticOverlay;
-  final void Function(ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? overlay;
+  final void Function(
+          ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)?
+      staticUnderlay;
+  final void Function(
+      ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? underlay;
+  final void Function(
+          ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)?
+      staticOverlay;
+  final void Function(
+      ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)? overlay;
   final Listenable? staticRepaintListenable;
   final Listenable? underlayRepaintListenable;
   final Listenable? overlayRepaintListenable;
@@ -1488,7 +1456,8 @@ class _MushafPageItemState extends State<_MushafPageItem> {
       if (!_isLoading) {
         _resolvePage();
       }
-      return ColoredBox(color: MushafPalette.of(AppState.instance.isDarkMode).paper);
+      return ColoredBox(
+          color: MushafPalette.of(AppState.instance.isDarkMode).paper);
     }
 
     return Stack(
@@ -1555,9 +1524,9 @@ class _BufferingSpinnerPainter extends CustomPainter {
     required this.center,
     required this.ringRadius,
     required this.color,
-  }) : _spinner = spinner,
-       _viewCtrl = viewCtrl,
-       super(repaint: spinner);
+  })  : _spinner = spinner,
+        _viewCtrl = viewCtrl,
+        super(repaint: spinner);
 
   final AnimationController _spinner;
 
@@ -1630,7 +1599,6 @@ class _PageGutterShadow extends StatelessWidget {
     );
   }
 }
-
 
 /// Decorative mushaf page frame: double hairline border with corner
 /// diamonds, drawn above the page but fully pointer-transparent so word
@@ -1723,7 +1691,6 @@ class _MushafPageFramePainter extends CustomPainter {
       old.gold != gold || old.primary != primary;
 }
 
-
 /// The desk the mushaf rests on: deep emerald gradient with a faint
 /// eight-point-star lattice, so desktop margins read as a reading desk,
 /// never empty black.
@@ -1768,7 +1735,8 @@ class _BackdropLatticePainter extends CustomPainter {
       for (var x = step / 2; x < size.width + step; x += step) {
         // Eight-point star: two overlapping squares, one rotated 45°.
         canvas.drawRect(
-            Rect.fromCenter(center: Offset(x, y), width: r * 1.5, height: r * 1.5),
+            Rect.fromCenter(
+                center: Offset(x, y), width: r * 1.5, height: r * 1.5),
             paint);
         final d = r * 1.06;
         final path = Path()
