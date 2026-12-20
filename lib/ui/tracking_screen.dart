@@ -577,6 +577,7 @@ class _TrackingScreenState extends State<TrackingScreen>
                                 maglisRoomCode: maglis.roomCode,
                                 maglisPeerCount: peerCount,
                                 isRemoteReciting: maglis.isRemoteReciting,
+                                controller: widget.controller,
                                 onMaglisTap: () async {
                                   app.recordMaglisTap();
                                   if (!app.hasSeenMaglisExplanation) {

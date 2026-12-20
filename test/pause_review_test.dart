@@ -76,12 +76,14 @@ void main() {
     expect(seq.targetWordCursor, 1);
     expect(seq.asrCharAnchor, 0);
 
-    seq.currentSegmentAsrText = 'الرحم'; // not an exact replay
+    seq.currentSegmentAsrText = 'الرحم'; // partial replay of previous word
     seq.reviewPause();
-    expect(events.where((e) => e['is_uncertain'] == true), hasLength(1));
+    // Still resembles speech already read, not a wrong attempt at the
+    // current word: flagging مالك yellow would be a false wrong.
+    expect(events.where((e) => e['is_uncertain'] == true), isEmpty);
   });
 
-  test('identical adjacent words do not count as an unambiguous replay', () {
+  test('identical adjacent words: exact current word is not flagged', () {
     final events = <Map<String, dynamic>>[];
     final seq = DictationSequencer(events.add);
     seq.setSurahReference(const SetSurahReferenceCommand(
@@ -91,7 +93,7 @@ void main() {
     seq.targetWordCursor = 1;
     seq.currentSegmentAsrText = 'الرحمن';
     seq.reviewPause();
-    expect(events.where((e) => e['is_uncertain'] == true), hasLength(1));
+    expect(events.where((e) => e['is_uncertain'] == true), isEmpty);
     expect(seq.targetWordCursor, 1);
   });
 

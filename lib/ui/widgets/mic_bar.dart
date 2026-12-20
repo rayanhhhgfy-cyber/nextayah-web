@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/platform_utils.dart';
 import '../../core/app_state.dart';
+import '../../core/highlighting_controller.dart';
+import '../../core/hifz_peek.dart';
 import '../../maglis/maglis_core.dart';
 
 enum MicBarMode { recording, maglis, normal }
@@ -28,6 +30,10 @@ class BottomActionBar extends StatelessWidget {
   final int maglisPeerCount;
   final bool isRemoteReciting;
 
+  /// Recitation controller driving the live mistake counter + hifz peek
+  /// HUD shown above the dock while recording. Null hides the HUD.
+  final HighlightingController? controller;
+
   const BottomActionBar({
     super.key,
     required this.isRecording,
@@ -49,6 +55,7 @@ class BottomActionBar extends StatelessWidget {
     this.maglisRoomCode,
     this.maglisPeerCount = 0,
     this.isRemoteReciting = false,
+    this.controller,
   });
 
   MicBarMode get mode => isInMaglis
@@ -134,6 +141,15 @@ class BottomActionBar extends StatelessWidget {
                 ? const Color(0xFFF43F5E).withValues(alpha: 0.65)
                 : const Color(0xFFC9A227).withValues(alpha: 0.65);
 
+            final bool showHud = isRecording && controller != null;
+            const double hudSpace = 46.0;
+            // HUD (counter + peek buttons) is wider than the compact
+            // recording dock; widen the stack so it is never squeezed,
+            // dock stays right-aligned at its own width.
+            final double stackWidth = showHud
+                ? math.max(targetWidth, math.min(maxW - 24.0, 360.0))
+                : targetWidth;
+
             return Padding(
               padding: EdgeInsets.only(
                 bottom: 10.0 - protrusion,
@@ -143,294 +159,326 @@ class BottomActionBar extends StatelessWidget {
               child: Align(
                 alignment: Alignment.bottomRight,
                 child: SizedBox(
-                  width: targetWidth,
-                  height: recHeight,
+                  width: stackWidth,
+                  height: recHeight + (showHud ? hudSpace : 0.0),
                   child: Stack(
                     clipBehavior: Clip.none,
-                    alignment: Alignment.centerRight,
+                    alignment: Alignment.bottomRight,
                     children: [
-                      // 1. Dock chassis
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(dockRadius),
-                        child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOutCubic,
-                            width: targetWidth,
-                            height: dockHeight,
-                            margin: const EdgeInsets.only(right: rightTuck),
-                            padding: const EdgeInsets.only(left: hPad),
-                            decoration: BoxDecoration(
-color: pillBg,
-                              borderRadius: BorderRadius.circular(dockRadius),
-                              border: Border.all(
-                                color: pillBorder,
-                                width: 1.1,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: isRecording
-                                      ? const Color(0xFFF43F5E).withValues(
-                                          alpha: isDark ? 0.22 : 0.14,
-                                        )
-                                      : Colors.black.withValues(
-                                          alpha: isDark ? 0.40 : 0.08,
-                                        ),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
-                            ),
-                            child: Directionality(
-                              textDirection: TextDirection.rtl,
-                              child: Row(
-                                children: [
-                                  SizedBox(
-                                    width: micWidth - rightTuck - borderW,
-                                  ),
-                                  SizedBox(
-                                    width: mode == MicBarMode.maglis
-                                        ? maglisGap
-                                        : gap,
-                                  ),
-                                  Expanded(
-                                    child: AnimatedSwitcher(
-                                      duration:
-                                          const Duration(milliseconds: 160),
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      layoutBuilder:
-                                          (currentChild, previousChildren) {
-                                        return Stack(
-                                          clipBehavior: Clip.hardEdge,
-                                          alignment: Alignment.centerRight,
-                                          children: [
-                                            ...previousChildren.map(
-                                              (w) => IgnorePointer(child: w),
-                                            ),
-                                            if (currentChild != null)
-                                              currentChild,
-                                          ],
-                                        );
-                                      },
-                                      child: switch (mode) {
-                                        // CASE 1: SOLO RECORDING
-                                        MicBarMode.recording =>
-                                          SingleChildScrollView(
-                                            key: const ValueKey(
-                                                'mode_recording'),
-                                            scrollDirection: Axis.horizontal,
-                                            physics:
-                                                const NeverScrollableScrollPhysics(),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                _buildActionButton(
-                                                  child: Icon(
-                                                    isBlur
-                                                        ? Icons
-                                                            .visibility_off_rounded
-                                                        : Icons
-                                                            .visibility_rounded,
-                                                    size: 18.5,
-                                                    color: _btnFg(
-                                                      isDark,
-                                                      isActive: isBlur,
-                                                    ),
-                                                  ),
-                                                  tooltip: isAr
-                                                      ? 'إخفاء الآيات'
-                                                      : 'Hide Verses',
-                                                  isActive: isBlur,
-                                                  isDark: isDark,
-                                                  width: stdBtnWidth,
-                                                  height: btnHeight,
-                                                  dockHeight: dockHeight,
-                                                  onTap: onToggleBlur,
-                                                ),
-                                                SizedBox(width: gap),
-                                                _buildActionButton(
-                                                  child: Icon(
-                                                    isTajweed
-                                                        ? Icons
-                                                            .record_voice_over_rounded
-                                                        : Icons
-                                                            .record_voice_over_outlined,
-                                                    size: 18.5,
-                                                    color: _btnFg(
-                                                      isDark,
-                                                      isActive: isTajweed,
-                                                    ),
-                                                  ),
-                                                  tooltip: isAr
-                                                      ? 'أحكام التجويد'
-                                                      : 'Tajweed Rules',
-                                                  isActive: isTajweed,
-                                                  isDark: isDark,
-                                                  width: stdBtnWidth,
-                                                  height: btnHeight,
-                                                  dockHeight: dockHeight,
-                                                  onTap: onToggleTajweed,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-
-                                        // CASE 2: MAGLIS SESSION
-                                        MicBarMode.maglis =>
-                                          _NonOverflowingActionRow(
-                                            key: const ValueKey('mode_maglis'),
-                                            minWidth: minMaglisActionWidth,
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  flex: 10,
-                                                  child: _buildActionButton(
-                                                    child: Icon(
-                                                      isBlur
-                                                          ? Icons
-                                                              .visibility_off_rounded
-                                                          : Icons
-                                                              .visibility_rounded,
-                                                      size: 18.0,
-                                                      color: _btnFg(
-                                                        isDark,
-                                                        isActive: isBlur,
-                                                      ),
-                                                    ),
-                                                    tooltip: isAr
-                                                        ? 'إخفاء الآيات'
-                                                        : 'Hide Verses',
-                                                    isActive: isBlur,
-                                                    isDark: isDark,
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    onTap: onToggleBlur,
-                                                  ),
-                                                ),
-                                                SizedBox(width: maglisGap),
-                                                Expanded(
-                                                  flex: 10,
-                                                  child: _buildActionButton(
-                                                    child: Icon(
-                                                      isTajweed
-                                                          ? Icons
-                                                              .record_voice_over_rounded
-                                                          : Icons
-                                                              .record_voice_over_outlined,
-                                                      size: 18.0,
-                                                      color: _btnFg(
-                                                        isDark,
-                                                        isActive: isTajweed,
-                                                      ),
-                                                    ),
-                                                    tooltip: isAr
-                                                        ? 'أحكام التجويد'
-                                                        : 'Tajweed Rules',
-                                                    isActive: isTajweed,
-                                                    isDark: isDark,
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    onTap: onToggleTajweed,
-                                                  ),
-                                                ),
-                                                SizedBox(width: maglisGap),
-                                                Expanded(
-                                                  flex: 10,
-                                                  child: _buildActionButton(
-                                                    child: _EmptyMushafIcon(
-                                                      size: 18.0,
-                                                      color: _btnFg(isDark),
-                                                    ),
-                                                    tooltip: isAr
-                                                        ? 'اختيار السورة'
-                                                        : 'Select Surah',
-                                                    isActive: false,
-                                                    isDark: isDark,
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    onTap: onSurahTap,
-                                                  ),
-                                                ),
-                                                SizedBox(width: maglisGap),
-                                                Expanded(
-                                                  flex: 25,
-                                                  child: _buildMaglisSessionBox(
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    isDark: isDark,
-                                                    isAr: isAr,
-                                                    isNarrow: isNarrow,
-                                                  ),
-                                                ),
-                                                SizedBox(width: maglisGap),
-                                                Expanded(
-                                                  flex: 11,
-                                                  child: _buildLeaveButton(
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                    isAr: isAr,
-                                                    onTap: onMaglisExitTap ??
-                                                        () {},
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-
-                                        // CASE 3: NORMAL READING
-                                        MicBarMode.normal =>
-                                          _NonOverflowingActionRow(
-                                            key: const ValueKey('mode_normal'),
-                                            minWidth: minNormalActionWidth,
-                                            child: Row(
-                                              children: [
-                                                Expanded(
-                                                  child: _buildSurahPill(
-                                                    isDark: isDark,
-                                                    isAr: isAr,
-                                                    isNarrow: isNarrow,
-                                                    height: btnHeight,
-                                                    dockHeight: dockHeight,
-                                                  ),
-                                                ),
-                                                SizedBox(width: gap),
-                                                _buildActionButton(
-                                                  child: Icon(
-                                                    Icons.tune_rounded,
-                                                    size: 18.5,
-                                                    color: _btnFg(isDark),
-                                                  ),
-                                                  tooltip: isAr
-                                                      ? 'الإعدادات'
-                                                      : 'Settings',
-                                                  isActive: false,
-                                                  isDark: isDark,
-                                                  width: stdBtnWidth,
-                                                  height: btnHeight,
-                                                  dockHeight: dockHeight,
-                                                  onTap: onSettingsTap,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                      if (showHud)
+                        Positioned(
+                          right: 0.0,
+                          bottom: recHeight + 6.0,
+                          child: _RecitationHud(
+                            controller: controller!,
+                            isBlur: isBlur,
+                            isDark: isDark,
+                            isAr: isAr,
+                            isNarrow: isNarrow,
                           ),
                         ),
-
-                      // 2. Protruding Hero Record Key (Flush with right edge)
                       Positioned(
-                        top: 0.0,
-                        bottom: 0.0,
                         right: 0.0,
-                        child: _buildMicButton(
-                          width: micWidth,
-                          height: recHeight,
-                          isDark: isDark,
+                        bottom: 0.0,
+                        width: targetWidth,
+                        height: recHeight,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          alignment: Alignment.centerRight,
+                          children: [
+                            // 1. Dock chassis
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(dockRadius),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                curve: Curves.easeOutCubic,
+                                width: targetWidth,
+                                height: dockHeight,
+                                margin: const EdgeInsets.only(right: rightTuck),
+                                padding: const EdgeInsets.only(left: hPad),
+                                decoration: BoxDecoration(
+                                  color: pillBg,
+                                  borderRadius:
+                                      BorderRadius.circular(dockRadius),
+                                  border: Border.all(
+                                    color: pillBorder,
+                                    width: 1.1,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: isRecording
+                                          ? const Color(0xFFF43F5E).withValues(
+                                              alpha: isDark ? 0.22 : 0.14,
+                                            )
+                                          : Colors.black.withValues(
+                                              alpha: isDark ? 0.40 : 0.08,
+                                            ),
+                                      blurRadius: 24,
+                                      offset: const Offset(0, 8),
+                                    ),
+                                  ],
+                                ),
+                                child: Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: micWidth - rightTuck - borderW,
+                                      ),
+                                      SizedBox(
+                                        width: mode == MicBarMode.maglis
+                                            ? maglisGap
+                                            : gap,
+                                      ),
+                                      Expanded(
+                                        child: AnimatedSwitcher(
+                                          duration:
+                                              const Duration(milliseconds: 160),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          layoutBuilder:
+                                              (currentChild, previousChildren) {
+                                            return Stack(
+                                              clipBehavior: Clip.hardEdge,
+                                              alignment: Alignment.centerRight,
+                                              children: [
+                                                ...previousChildren.map(
+                                                  (w) =>
+                                                      IgnorePointer(child: w),
+                                                ),
+                                                if (currentChild != null)
+                                                  currentChild,
+                                              ],
+                                            );
+                                          },
+                                          child: switch (mode) {
+                                            // CASE 1: SOLO RECORDING
+                                            MicBarMode.recording =>
+                                              SingleChildScrollView(
+                                                key: const ValueKey(
+                                                    'mode_recording'),
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                physics:
+                                                    const NeverScrollableScrollPhysics(),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    _buildActionButton(
+                                                      child: Icon(
+                                                        isBlur
+                                                            ? Icons
+                                                                .visibility_off_rounded
+                                                            : Icons
+                                                                .visibility_rounded,
+                                                        size: 18.5,
+                                                        color: _btnFg(
+                                                          isDark,
+                                                          isActive: isBlur,
+                                                        ),
+                                                      ),
+                                                      tooltip: isAr
+                                                          ? 'إخفاء الآيات'
+                                                          : 'Hide Verses',
+                                                      isActive: isBlur,
+                                                      isDark: isDark,
+                                                      width: stdBtnWidth,
+                                                      height: btnHeight,
+                                                      dockHeight: dockHeight,
+                                                      onTap: onToggleBlur,
+                                                    ),
+                                                    SizedBox(width: gap),
+                                                    _buildActionButton(
+                                                      child: Icon(
+                                                        isTajweed
+                                                            ? Icons
+                                                                .record_voice_over_rounded
+                                                            : Icons
+                                                                .record_voice_over_outlined,
+                                                        size: 18.5,
+                                                        color: _btnFg(
+                                                          isDark,
+                                                          isActive: isTajweed,
+                                                        ),
+                                                      ),
+                                                      tooltip: isAr
+                                                          ? 'أحكام التجويد'
+                                                          : 'Tajweed Rules',
+                                                      isActive: isTajweed,
+                                                      isDark: isDark,
+                                                      width: stdBtnWidth,
+                                                      height: btnHeight,
+                                                      dockHeight: dockHeight,
+                                                      onTap: onToggleTajweed,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+
+                                            // CASE 2: MAGLIS SESSION
+                                            MicBarMode.maglis =>
+                                              _NonOverflowingActionRow(
+                                                key: const ValueKey(
+                                                    'mode_maglis'),
+                                                minWidth: minMaglisActionWidth,
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      flex: 10,
+                                                      child: _buildActionButton(
+                                                        child: Icon(
+                                                          isBlur
+                                                              ? Icons
+                                                                  .visibility_off_rounded
+                                                              : Icons
+                                                                  .visibility_rounded,
+                                                          size: 18.0,
+                                                          color: _btnFg(
+                                                            isDark,
+                                                            isActive: isBlur,
+                                                          ),
+                                                        ),
+                                                        tooltip: isAr
+                                                            ? 'إخفاء الآيات'
+                                                            : 'Hide Verses',
+                                                        isActive: isBlur,
+                                                        isDark: isDark,
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                        onTap: onToggleBlur,
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: maglisGap),
+                                                    Expanded(
+                                                      flex: 10,
+                                                      child: _buildActionButton(
+                                                        child: Icon(
+                                                          isTajweed
+                                                              ? Icons
+                                                                  .record_voice_over_rounded
+                                                              : Icons
+                                                                  .record_voice_over_outlined,
+                                                          size: 18.0,
+                                                          color: _btnFg(
+                                                            isDark,
+                                                            isActive: isTajweed,
+                                                          ),
+                                                        ),
+                                                        tooltip: isAr
+                                                            ? 'أحكام التجويد'
+                                                            : 'Tajweed Rules',
+                                                        isActive: isTajweed,
+                                                        isDark: isDark,
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                        onTap: onToggleTajweed,
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: maglisGap),
+                                                    Expanded(
+                                                      flex: 10,
+                                                      child: _buildActionButton(
+                                                        child: _EmptyMushafIcon(
+                                                          size: 18.0,
+                                                          color: _btnFg(isDark),
+                                                        ),
+                                                        tooltip: isAr
+                                                            ? 'اختيار السورة'
+                                                            : 'Select Surah',
+                                                        isActive: false,
+                                                        isDark: isDark,
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                        onTap: onSurahTap,
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: maglisGap),
+                                                    Expanded(
+                                                      flex: 25,
+                                                      child:
+                                                          _buildMaglisSessionBox(
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                        isDark: isDark,
+                                                        isAr: isAr,
+                                                        isNarrow: isNarrow,
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: maglisGap),
+                                                    Expanded(
+                                                      flex: 11,
+                                                      child: _buildLeaveButton(
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                        isAr: isAr,
+                                                        onTap:
+                                                            onMaglisExitTap ??
+                                                                () {},
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+
+                                            // CASE 3: NORMAL READING
+                                            MicBarMode.normal =>
+                                              _NonOverflowingActionRow(
+                                                key: const ValueKey(
+                                                    'mode_normal'),
+                                                minWidth: minNormalActionWidth,
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: _buildSurahPill(
+                                                        isDark: isDark,
+                                                        isAr: isAr,
+                                                        isNarrow: isNarrow,
+                                                        height: btnHeight,
+                                                        dockHeight: dockHeight,
+                                                      ),
+                                                    ),
+                                                    SizedBox(width: gap),
+                                                    _buildActionButton(
+                                                      child: Icon(
+                                                        Icons.tune_rounded,
+                                                        size: 18.5,
+                                                        color: _btnFg(isDark),
+                                                      ),
+                                                      tooltip: isAr
+                                                          ? 'الإعدادات'
+                                                          : 'Settings',
+                                                      isActive: false,
+                                                      isDark: isDark,
+                                                      width: stdBtnWidth,
+                                                      height: btnHeight,
+                                                      dockHeight: dockHeight,
+                                                      onTap: onSettingsTap,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // 2. Protruding Hero Record Key (Flush with right edge)
+                            Positioned(
+                              top: 0.0,
+                              bottom: 0.0,
+                              right: 0.0,
+                              child: _buildMicButton(
+                                width: micWidth,
+                                height: recHeight,
+                                isDark: isDark,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -813,6 +861,264 @@ color: pillBg,
           ),
         ),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Live recitation HUD above the dock: confirmed-mistake counter
+// (red = wrong word, purple = tajweed/harakat; amber/uncertain excluded)
+// plus, in hifz/blur mode, peek-one-word / peek-one-ayah buttons that
+// reveal temporarily and auto re-hide (see HifzPeek).
+// ─────────────────────────────────────────────────────────────────────────────
+class _RecitationHud extends StatefulWidget {
+  final HighlightingController controller;
+  final bool isBlur;
+  final bool isDark;
+  final bool isAr;
+  final bool isNarrow;
+
+  const _RecitationHud({
+    required this.controller,
+    required this.isBlur,
+    required this.isDark,
+    required this.isAr,
+    this.isNarrow = false,
+  });
+
+  @override
+  State<_RecitationHud> createState() => _RecitationHudState();
+}
+
+class _RecitationHudState extends State<_RecitationHud> {
+  // Mistakes already on the page when this recording session started
+  // (session start clears highlights forward from the start ayah, so in
+  // practice this is only leftovers before the start point). Subtracting
+  // the baseline makes the counter reset per session; keys carry the
+  // surah, so advancing to a new surah starts its count from zero too.
+  late Set<int> _baselineRed;
+  late Set<int> _baselinePurple;
+
+  void _captureBaseline() {
+    final keys =
+        mistakeKeysInSurah(widget.controller, widget.controller.targetSurah);
+    _baselineRed = keys.red;
+    _baselinePurple = keys.purple;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _captureBaseline();
+  }
+
+  @override
+  void didUpdateWidget(_RecitationHud oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) _captureBaseline();
+    if (oldWidget.isBlur && !widget.isBlur) HifzPeek.instance.clear();
+  }
+
+  @override
+  void dispose() {
+    // Recording stopped (HUD unmounts): never leave words revealed.
+    HifzPeek.instance.clear();
+    super.dispose();
+  }
+
+  String _num(int n) => widget.isAr ? QuranTypography.toArabicDigits(n) : '$n';
+
+  Widget _countChip(Color dot, int count, Color fg) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8.0,
+          height: 8.0,
+          decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4.0),
+        Text(
+          _num(count),
+          style: TextStyle(
+            fontFamily: 'cairo',
+            color: fg,
+            fontSize: 13.0,
+            fontWeight: FontWeight.w800,
+            height: 1.0,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _peekButton({
+    required IconData icon,
+    required String label,
+    required bool isActive,
+    required VoidCallback onTap,
+  }) {
+    final Color fg = isActive
+        ? (widget.isDark ? const Color(0xFFE3C565) : const Color(0xFF8A6D14))
+        : (widget.isDark ? const Color(0xFFF2E7C9) : const Color(0xFF06402C));
+    return Tooltip(
+      message: label,
+      waitDuration: const Duration(milliseconds: 350),
+      child: _TapScale(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Container(
+          height: 32.0,
+          padding: const EdgeInsets.symmetric(horizontal: 9.0),
+          decoration: BoxDecoration(
+            color: isActive
+                ? const Color(0xFFC9A227).withValues(alpha: 0.28)
+                : const Color(0xFFF8F0DA).withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(11.0),
+            border: Border.all(
+              color: isActive
+                  ? const Color(0xFFE3C565).withValues(alpha: 0.90)
+                  : const Color(0xFFC9A227).withValues(alpha: 0.38),
+              width: isActive ? 1.2 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16.0, color: fg),
+              const SizedBox(width: 4.0),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'cairo',
+                  color: fg,
+                  fontSize: 12.0,
+                  fontWeight: FontWeight.w700,
+                  height: 1.0,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = widget.isDark;
+    final bool isAr = widget.isAr;
+    final Color pillBg =
+        isDark ? const Color(0xF40F151D) : const Color(0xFAFFFFFF);
+    final Color fg = isDark ? const Color(0xFFF2E7C9) : const Color(0xFF06402C);
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        widget.controller,
+        widget.controller.globalRevision,
+        HifzPeek.instance.reveal,
+      ]),
+      builder: (context, _) {
+        final keys = mistakeKeysInSurah(
+            widget.controller, widget.controller.targetSurah);
+        final int red = keys.red.difference(_baselineRed).length;
+        final int purple = keys.purple.difference(_baselinePurple).length;
+        final reveal = HifzPeek.instance.reveal.value;
+
+        return Container(
+          height: 40.0,
+          padding: const EdgeInsets.symmetric(horizontal: 10.0),
+          decoration: BoxDecoration(
+            color: pillBg,
+            borderRadius: BorderRadius.circular(14.0),
+            border: Border.all(
+              color: const Color(0xFFC9A227).withValues(alpha: 0.65),
+              width: 1.1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.40 : 0.08),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Directionality(
+            textDirection: isAr ? TextDirection.rtl : TextDirection.ltr,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Mistake counter: total, then red / purple breakdown.
+                Semantics(
+                  label: isAr
+                      ? 'الأخطاء ${_num(red + purple)}: كلمات ${_num(red)}، حركات وتجويد ${_num(purple)}'
+                      : 'Mistakes ${red + purple}: words $red, harakat/tajweed $purple',
+                  child: ExcludeSemantics(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!widget.isNarrow)
+                          Text(
+                            isAr ? 'الأخطاء' : 'Mistakes',
+                            style: TextStyle(
+                              fontFamily: 'cairo',
+                              color: fg,
+                              fontSize: 12.0,
+                              fontWeight: FontWeight.w700,
+                              height: 1.0,
+                            ),
+                          ),
+                        const SizedBox(width: 6.0),
+                        Text(
+                          _num(red + purple),
+                          style: TextStyle(
+                            fontFamily: 'cairo',
+                            color: (red + purple) == 0
+                                ? fg
+                                : const Color(0xFFF43F5E),
+                            fontSize: 15.0,
+                            fontWeight: FontWeight.w900,
+                            height: 1.0,
+                          ),
+                        ),
+                        const SizedBox(width: 8.0),
+                        _countChip(const Color(0xFFDC2626), red, fg),
+                        const SizedBox(width: 7.0),
+                        _countChip(const Color(0xFF9333EA), purple, fg),
+                      ],
+                    ),
+                  ),
+                ),
+                if (widget.isBlur) ...[
+                  Container(
+                    width: 1.0,
+                    height: 18.0,
+                    margin: const EdgeInsets.symmetric(horizontal: 9.0),
+                    color: const Color(0xFFC9A227).withValues(alpha: 0.38),
+                  ),
+                  _peekButton(
+                    icon: Icons.visibility_rounded,
+                    label: isAr ? 'كلمة' : 'Word',
+                    isActive: reveal != null && reveal.word != null,
+                    onTap: () =>
+                        HifzPeek.instance.peekNextWord(widget.controller),
+                  ),
+                  const SizedBox(width: 6.0),
+                  _peekButton(
+                    icon: Icons.menu_book_rounded,
+                    label: isAr ? 'آية' : 'Ayah',
+                    isActive: reveal != null && reveal.word == null,
+                    onTap: () =>
+                        HifzPeek.instance.peekNextAyah(widget.controller),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

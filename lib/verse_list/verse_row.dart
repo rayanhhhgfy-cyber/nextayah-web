@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../core/app_state.dart';
 import '../core/highlighting_controller.dart';
+import '../core/hifz_peek.dart';
 import 'verse_span_builder.dart';
 
 /// Displays a single Quranic verse (Ayah) with word-by-word highlighting.
@@ -188,6 +189,7 @@ class _VerseRowState extends State<VerseRow> {
     super.initState();
     widget.controller.activeAyah.addListener(_onActiveAyahChanged);
     AppState.instance.blurModeNotifier.addListener(_onStateChanged);
+    HifzPeek.instance.reveal.addListener(_onStateChanged);
     AppState.instance.fontSizeNotifier.addListener(_onFontSizeChanged);
     _updateSubscription();
     if (_getActiveTargetIndex() >= 0) {
@@ -246,6 +248,7 @@ class _VerseRowState extends State<VerseRow> {
       _isListeningToController = false;
     }
     AppState.instance.blurModeNotifier.removeListener(_onStateChanged);
+    HifzPeek.instance.reveal.removeListener(_onStateChanged);
     AppState.instance.fontSizeNotifier.removeListener(_onFontSizeChanged);
     _delayedWordPositionTimer?.cancel();
     _disposeRecognizers();
@@ -543,6 +546,11 @@ class _VerseRowState extends State<VerseRow> {
     }
     hash = hash * 31 + wordColorsHash;
     hash = hash * 31 + (isBlurEffective ? 1 : 0);
+    final peek = HifzPeek.instance.reveal.value;
+    hash = hash * 31 +
+        ((peek != null && peek.surah == surah && peek.ayah == ayah)
+            ? (peek.word ?? -1) + 2
+            : 0);
     hash = hash * 31 + (isBlurEffective && widget.isAutoScrolling ? 1 : 0);
     hash = hash * 31 + app.fontSize.hashCode;
     hash = hash * 31 + app.theme.index;

@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:qvp_flutter/qvp_flutter.dart';
 import '../core/app_state.dart';
+import '../core/hifz_peek.dart';
 import '../core/highlighting_controller.dart';
 import '../core/mushaf_palette.dart';
 import '../core/platform_utils.dart';
@@ -209,6 +210,7 @@ class _MushafViewState extends State<MushafView>
     app.currentMushafPage.addListener(_onExternalPageChanged);
     app.themeNotifier.addListener(_onVisualSettingsChanged);
     app.blurModeNotifier.addListener(_onVisualSettingsChanged);
+    HifzPeek.instance.reveal.addListener(_requestSyncVisuals);
     app.modeNotifier.addListener(_onVisualSettingsChanged);
     MaglisController.instance.sessionListenable
         .addListener(_onMaglisSessionChanged);
@@ -368,6 +370,7 @@ class _MushafViewState extends State<MushafView>
     app.currentMushafPage.removeListener(_onExternalPageChanged);
     app.themeNotifier.removeListener(_onVisualSettingsChanged);
     app.blurModeNotifier.removeListener(_onVisualSettingsChanged);
+    HifzPeek.instance.reveal.removeListener(_requestSyncVisuals);
     app.modeNotifier.removeListener(_onVisualSettingsChanged);
     _focusNode.dispose();
     super.dispose();
@@ -938,7 +941,9 @@ class _MushafViewState extends State<MushafView>
         if (seenAyahsWithYellow.add(ayahKey)) {
           yellowWords.add(i);
         }
-      } else if (isBlurEffective && state == 0) {
+      } else if (isBlurEffective &&
+          state == 0 &&
+          !HifzPeek.instance.isRevealed(w.surah, w.ayah, w.word - 1)) {
         hiddenWords.add(i);
       }
     }
@@ -1224,21 +1229,26 @@ class _MushafViewState extends State<MushafView>
                                     width: 1.2,
                                   )
                                 : null,
-                            boxShadow: pal.isDark ? [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.45),
-                                blurRadius: 36,
-                                offset: const Offset(0, 14),
-                              ),
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.25),
-                                blurRadius: 8,
-                                offset: const Offset(0, 3),
-                              ),
-                            ] : const [],
+                            boxShadow: pal.isDark
+                                ? [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.45),
+                                      blurRadius: 36,
+                                      offset: const Offset(0, 14),
+                                    ),
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.25),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 3),
+                                    ),
+                                  ]
+                                : const [],
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(pal.isDark ? 6 : 0),
+                            borderRadius:
+                                BorderRadius.circular(pal.isDark ? 6 : 0),
                             child: NotificationListener<ScrollNotification>(
                               onNotification: (notification) {
                                 if (notification is ScrollStartNotification) {

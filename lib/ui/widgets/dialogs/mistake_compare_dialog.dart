@@ -1,29 +1,13 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
 
 import '../../../audio/quran_audio_service.dart';
+import '../../../core/clip_player.dart';
 import '../../../core/highlighting_controller.dart';
 import '../../../core/word_voice_store.dart';
 import 'dialog_base.dart';
-
-class _BytesSource extends StreamAudioSource {
-  _BytesSource(this.bytes);
-  final Uint8List bytes;
-  @override
-  Future<StreamAudioResponse> request([int? start, int? end]) async {
-    start ??= 0;
-    end ??= bytes.length;
-    return StreamAudioResponse(
-      sourceLength: bytes.length,
-      contentLength: end - start,
-      offset: start,
-      stream: Stream.value(bytes.sublist(start, end)),
-      contentType: 'audio/wav',
-    );
-  }
-}
 
 /// Tap a yellow/red word: exactly what the mistake was (expected vs
 /// heard, letter or haraka). Long-press: same sheet focused on voice
@@ -75,12 +59,19 @@ class MistakeCompareDialog extends StatefulWidget {
 }
 
 class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
-  final AudioPlayer _ownPlayer = AudioPlayer();
   bool _playingOwn = false;
+  bool _ownError = false;
+  Timer? _ownTimer;
+
+  /// Bumped on every play/stop so a slow decode finishing after the
+  /// user already stopped (or tapped the sheikh) cannot flip the UI
+  /// back to "playing".
+  int _playGeneration = 0;
 
   @override
   void dispose() {
-    _ownPlayer.dispose();
+    _ownTimer?.cancel();
+    stopWavClip();
     super.dispose();
   }
 
@@ -111,12 +102,46 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
     return out.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  Future<void> _playOwn(Uint8List clip) async {
+  void _stopOwn() {
+    _playGeneration++;
+    _ownTimer?.cancel();
+    stopWavClip();
+    if (mounted && _playingOwn) setState(() => _playingOwn = false);
+  }
+
+  /// Plays the reader's own clip through the WebAudio bridge
+  /// (clip_player): just_audio web cannot play StreamAudioSource,
+  /// which is why this was silent on iPhone Safari. Tapping again
+  /// while playing stops it.
+  Future<void> _toggleOwn(Uint8List clip) async {
+    if (_playingOwn) {
+      _stopOwn();
+      return;
+    }
     QuranAudioService.instance.stop();
-    await _ownPlayer.setAudioSource(_BytesSource(clip));
-    setState(() => _playingOwn = true);
-    await _ownPlayer.play();
-    if (mounted) setState(() => _playingOwn = false);
+    final generation = ++_playGeneration;
+    setState(() {
+      _playingOwn = true;
+      _ownError = false;
+    });
+    final durationSec = await playWavClip(clip);
+    if (!mounted || generation != _playGeneration) return;
+    if (durationSec == null) {
+      setState(() {
+        _playingOwn = false;
+        _ownError = true;
+      });
+      return;
+    }
+    _ownTimer?.cancel();
+    _ownTimer = Timer(
+      Duration(milliseconds: (durationSec * 1000).round() + 150),
+      () {
+        if (mounted && generation == _playGeneration) {
+          setState(() => _playingOwn = false);
+        }
+      },
+    );
   }
 
   @override
@@ -192,18 +217,20 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
               children: [
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: clip == null ? null : () => _playOwn(clip),
+                    onPressed: clip == null ? null : () => _toggleOwn(clip),
                     icon: Icon(_playingOwn
-                        ? Icons.pause_rounded
+                        ? Icons.stop_rounded
                         : Icons.record_voice_over_rounded),
-                    label: Text(isAr ? 'صوتك' : 'Your voice'),
+                    label: Text(_playingOwn
+                        ? (isAr ? 'إيقاف' : 'Stop')
+                        : (isAr ? 'صوتك' : 'Your voice')),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton.tonalIcon(
                     onPressed: () {
-                      _ownPlayer.stop();
+                      _stopOwn();
                       QuranAudioService.instance.playWord(
                         surah: widget.surah,
                         ayah: widget.ayah,
@@ -216,6 +243,16 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
                 ),
               ],
             ),
+            if (_ownError) ...[
+              const SizedBox(height: 10),
+              Text(
+                isAr
+                    ? 'تعذّر تشغيل صوتك — جرّب مرة أخرى.'
+                    : 'Could not play your voice — try again.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: c.red, fontSize: 12.5),
+              ),
+            ],
             if (clip == null) ...[
               const SizedBox(height: 10),
               Text(

@@ -157,6 +157,10 @@ class ReciteQuran {
       startGlobalWord: startGlobalWord,
       surahNumber: surahNumber,
       wordRules: wordRules,
+      ayahStartWords: [
+        for (int i = 0; i < words.length; i++)
+          if (i == 0 || words[i].ayah != words[i - 1].ayah) i,
+      ],
     );
   }
 

@@ -167,6 +167,10 @@ class PhoneticCostEngine {
       code == 0x06E5 ||
       code == 0x06E6;
 
+  // ── 5b. Weak letters (hamza variants): routinely under-emitted by
+  // CTC on a correct reading, so their deletion is never a hard error.
+  static bool isWeakLetter(int code) => _isHamzaVariant(code);
+
   // ── 5. Substitution Cost Evaluation ──
   static double getSubstitutionCost(
     int asrCodeUnit,

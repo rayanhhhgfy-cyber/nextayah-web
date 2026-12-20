@@ -100,20 +100,24 @@ void main() {
       expect(seq.targetWordCursor, 16);
     });
 
-    test('dropped three words flags all three red', () {
+    test('dropped three words flags all three yellow unsure, not red', () {
+      // Absent speech has no per-word heard evidence: omission and ASR
+      // drop/lag look identical, so red would be a false accusation.
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + words[4] + words[5]);
-      expect(reds(events), containsAll([1, 2, 3]));
+      expect(reds(events), isEmpty);
+      expect(tentative(events), containsAll([1, 2, 3]));
       expect(greens(events), containsAll([0, 4, 5]));
       expect(seq.targetWordCursor, 6);
     });
 
-    test('skipped ayah segment (4 words) flags reds, resumes tracking', () {
+    test('skipped ayah segment (4 words) flags yellow, resumes tracking', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words[0] + words[5] + words[6] + words[7]);
-      expect(reds(events), containsAll([1, 2, 3, 4]));
+      expect(reds(events), isEmpty);
+      expect(tentative(events), containsAll([1, 2, 3, 4]));
       expect(seq.targetWordCursor, 8);
     });
 
@@ -127,13 +131,16 @@ void main() {
       expect(seq.targetWordCursor, greaterThanOrEqualTo(3));
     });
 
-    test('partial prefix then wrong completion flags red promptly', () {
+    test('partial prefix then wrong completion flags amber promptly', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       // Start الرحمن correctly, finish it wrong, then الرحيم correct.
+      // Two wrong letters of six do not dominate the word, so this is
+      // yellow unsure with red error letters, not whole-word red.
       feed(seq, 'الرح');
       feed(seq, 'الرحخخخ' + words[1]);
-      expect(reds(events), contains(0),
+      expect(reds(events), isNot(contains(0)));
+      expect(tentative(events), contains(0),
           reason: 'wrong completion after correct prefix must flag');
       expect(greens(events), contains(1));
       expect(seq.targetWordCursor, 2);
@@ -214,11 +221,12 @@ void main() {
       expect(seq.targetWordCursor, 4);
       // User slips: instead of refrain 1, says ayah C wording (far ahead).
       feed(seq, surah.sublist(0, 4).join('') + surah.sublist(16, 20).join(''));
-      final jumpedSilently =
-          seq.targetWordCursor >= 16 && reds(events).isEmpty;
+      final jumpedSilently = seq.targetWordCursor >= 16 &&
+          reds(events).isEmpty &&
+          tentative(events).isEmpty;
       expect(jumpedSilently, isFalse,
-          reason: 'divergence into similar/later wording must flag reds '
-              'or refuse the jump');
+          reason: 'divergence into similar/later wording must flag '
+              '(yellow unsure without per-word evidence) or refuse');
     });
 
     test('skipping to a repeated refrain word needs following confirmation',

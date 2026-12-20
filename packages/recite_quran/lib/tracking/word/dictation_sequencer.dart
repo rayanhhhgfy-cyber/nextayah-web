@@ -27,6 +27,11 @@ class DictationSequencer {
   int currentSurahNumber = 0;
   List<List<WordTajweedRule>>? surahWordRules;
 
+  /// Global word indices where each ayah starts (may be empty when the
+  /// caller does not supply them). Drives reread-restart detection and
+  /// whole-ayah verdict reset.
+  List<int> ayahStartWords = [];
+
   // ── ASR Stream ──
   String currentSegmentAsrText = '';
   List<double> currentSegmentTimestamps = [];
@@ -35,6 +40,8 @@ class DictationSequencer {
   String? _pendingTail;
   int _lastReanchorAttemptOffset = -1;
   int _lastReanchorAttemptLen = -1;
+  int _lastRereadPrecheckOffset = -1;
+  int _lastRereadPrecheckLen = -1;
 
   // ── Tracking ──
   int targetWordCursor = 0;
@@ -79,6 +86,7 @@ class DictationSequencer {
     wordBoundaries = cmd.boundaries;
     isTajweed = cmd.isTajweed;
     surahWordRules = cmd.wordRules;
+    ayahStartWords = cmd.ayahStartWords;
 
     committedGreenWords.clear();
     committedRedWords.clear();
@@ -131,6 +139,8 @@ class DictationSequencer {
       _lastReanchorAttemptLen = -1;
       debugLog('🔄 New segment');
     }
+    // New tokens re-arm the watchdog's bounded forced advances.
+    _watchdogForcedAdvances = 0;
     currentSegmentAsrText = cmd.asrText.substring(_trimmedOffset);
     final int tsStart = min(_trimmedOffset, cmd.timestamps.length);
     currentSegmentTimestamps = cmd.timestamps.sublist(tsStart);
@@ -165,9 +175,13 @@ class DictationSequencer {
     }
     // A correct partial word at a pause resembles the expected word;
     // only flag when the speech clearly does not (wrong word attempt).
+    // Suppress when the heard skeleton mostly matches the expected word
+    // in order (lagging partial / garbled-but-correct), not only when it
+    // covers most of the reference: a half-emitted correct word covers
+    // little of the reference yet is almost entirely explained by it.
     final currentRef = _getWordReference(targetWordCursor);
-    if (!_isWholeWordSubstitution(currentRef, remaining) &&
-        _skeletonSimilarity(currentRef, remaining) > 0.4) {
+    if (_skeletonSimilarity(currentRef, remaining) > 0.34 ||
+        _skeletonCoverage(remaining, currentRef) >= 0.6) {
       return;
     }
     onEvent(WordMatchedEvent(
@@ -175,6 +189,7 @@ class DictationSequencer {
       surahNumber: currentSurahNumber,
       cleanAsr: remaining,
       isUncertain: true,
+      isPauseHint: true,
       expectedPhonemes: currentRef,
     ).toMap());
   }
@@ -277,6 +292,39 @@ class DictationSequencer {
       bool waitingForPartial = false;
       bool waitingForConfirmation = false;
 
+      // Ayah-restart pre-check: repeating an ayah to correct it can
+      // spuriously "match" the forward word by subsequence alignment
+      // (cost ~0.25), which would steal the reread and cascade false
+      // verdicts. If the forward word matches poorly but the speech
+      // strongly matches an earlier ayah start + its next word, the
+      // reread wins. A good forward match (e.g. a refrain's second
+      // occurrence) always wins over rewinding.
+      if (targetWordCursor > 0 &&
+          unconsumed.length >= 8 &&
+          ayahStartWords.isNotEmpty &&
+          !(_lastRereadPrecheckOffset == asrCharAnchor &&
+              _lastRereadPrecheckLen == currentSegmentAsrText.length)) {
+        _lastRereadPrecheckOffset = asrCharAnchor;
+        _lastRereadPrecheckLen = currentSegmentAsrText.length;
+        final forward = _matcher.matchWord(
+          asrText: unconsumed,
+          asrTimestamps: unconsumedTs,
+          fullPhonemes: fullPhonemes,
+          refStart: wordBoundaries[targetWordCursor],
+          refEnd: wordBoundaries[targetWordCursor + 1],
+          config: config,
+          isTajweed: isTajweed,
+          freeStartLimit: 2,
+        );
+        final double forwardCost =
+            (forward == null || forward.isPartial) ? 1.0 : forward.pathCost;
+        if (forwardCost > 0.15 &&
+            _attemptRereadRewind(unconsumed, unconsumedTs,
+                ayahStartOnly: true, maxScore: 0.30)) {
+          continue;
+        }
+      }
+
       // Outer loop: how many words to SKIP (0 = no skip, 1 = skip W, etc.).
       // Skips beyond the configured lookahead (a dropped ayah segment)
       // are allowed only with a strong match confirmed by the following
@@ -345,14 +393,16 @@ class DictationSequencer {
                 break;
               }
 
-              // 1. Skipped words: truly absent speech is a definite red.
-              // Speech was present but did not match: if it is a whole
-              // different word (word-sized, consonant skeleton barely
-              // overlapping the expected word, and the following words
-              // then match cleanly) that is a whole-word substitution =
-              // red. Only speech that still resembles the expected word
-              // (ASR garble / acoustic confusion on a correct reading)
-              // stays tentative amber.
+              // 1. Skipped words: red needs per-word evidence. The only
+              // speech attributable to a skipped word is the leading
+              // speech before the matched word, and it can only stand
+              // for the FIRST skipped word: if that speech is a whole
+              // different word (strict substitution) that word is red
+              // with the actually-heard speech as evidence. Every other
+              // skipped word has no heard evidence — absent speech may
+              // be an omission or an ASR drop/lag — so it is yellow
+              // unsure, never red, and its heard text stays empty
+              // instead of fabricating the next expected word.
               final String leadingSpeech = result.leadingSkipped > 0
                   ? unconsumed.substring(
                       0, min(result.leadingSkipped, unconsumed.length))
@@ -361,10 +411,14 @@ class DictationSequencer {
                   _isWholeWordSubstitution(
                       _getWordReference(targetWordCursor), leadingSpeech);
               for (int s = 0; s < skip; s++) {
-                if (result.leadingSkipped >= 3 && !wholeWordWrong) {
-                  _commitUncertain(targetWordCursor + s, result);
+                final int skippedWord = targetWordCursor + s;
+                if (s == 0 && wholeWordWrong) {
+                  _commitRed(skippedWord, skippedWord, heard: leadingSpeech);
                 } else {
-                  _commitRed(targetWordCursor + s, startW);
+                  _commitUncertain(skippedWord, result,
+                      heard: s == 0 && result.leadingSkipped >= 3
+                          ? leadingSpeech
+                          : '');
                 }
               }
               // 2. Commit the matched (or merged) words with a verdict:
@@ -375,7 +429,8 @@ class DictationSequencer {
                 final w = startW + m;
                 _commitVerdict(w, result, unconsumed, unconsumedTs,
                     insertedSpeech:
-                        skip == 0 && m == 0 ? result.leadingSkipped : 0);
+                        skip == 0 && m == 0 ? result.leadingSkipped : 0,
+                    capRedAtFrontier: forceFrontier);
               }
 
               asrCharAnchor += result.tokensConsumed;
@@ -446,6 +501,13 @@ class DictationSequencer {
           }
         }
         // [AUTO RE-ANCHOR - LOSS OF TRACKING RECOVERY: END]
+        // Cursor watchdog: tokens keep advancing but the cursor word
+        // has not moved. Guarantee advancement instead of staying
+        // stuck on one word while recitation continues past it.
+        if (!waitingForPartial &&
+            _watchdogAdvance(unconsumed, unconsumedTs)) {
+          continue;
+        }
         break; // Wait for more ASR text
       }
     }
@@ -465,6 +527,167 @@ class DictationSequencer {
     }
   }
 
+  bool _isAyahStart(int w) => ayahStartWords.contains(w);
+
+  /// First word index after the ayah containing [w] (or the surah end
+  /// when ayah boundaries were not supplied).
+  int _ayahEndExclusive(int w) {
+    for (final start in ayahStartWords) {
+      if (start > w) return start;
+    }
+    return _wordCount;
+  }
+
+  /// Resets every verdict from [target] through [throughInclusive] via
+  /// neutral events (descending, so the UI's active ayah settles on the
+  /// rewound word). The UI store follows neutrals, so a repeated ayah
+  /// starts with a clean slate and its mistakes are never double
+  /// counted: old red/yellow/amber verdicts are gone before the new
+  /// pass writes its own. Uncommitted words in range (pause hints) are
+  /// reset too.
+  void _resetVerdictsFrom(int target, int throughInclusive) {
+    final int through = min(throughInclusive, _wordCount - 1);
+    // Only words with a committed verdict need a neutral reset event.
+    // Emitting one per word in range floods the UI thread on long
+    // surahs (thousands of synchronous notifications) and froze
+    // tracking in v32 when ayah boundaries were missing.
+    final committed = <int>{
+      ...committedGreenWords.where((w) => w >= target && w <= through),
+      ...committedRedWords.where((w) => w >= target && w <= through),
+    }.toList()
+      ..sort((a, b) => b.compareTo(a));
+    for (final w in committed) {
+      onEvent(WordMatchedEvent(
+        wordId: w,
+        surahNumber: currentSurahNumber,
+        cleanAsr: '',
+        isNeutral: true,
+      ).toMap());
+    }
+    committedGreenWords.removeWhere((w) => w >= target);
+    committedRedWords.removeWhere((w) => w >= target);
+  }
+
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // CURSOR WATCHDOG
+  // The cursor must never stay stuck: if recognized tokens keep
+  // advancing while the cursor word does not move (garbled word, ASR
+  // drop, divergence the re-anchor could not resolve), force progress.
+  // First choice is evidence-based: scan ahead for the furthest word
+  // that strongly matches the accumulated speech (confirmed by its
+  // following word) and jump there, flagging jumped-over words yellow
+  // unsure. If nothing matches at all after a long stall, advance one
+  // word as yellow unsure and consume a word-sized slice of speech so
+  // following words get their chance. The cursor always stays a valid
+  // word index; it never disappears.
+  // ─────────────────────────────────────────────────────────────────────────────
+  int _watchdogForcedAdvances = 0;
+
+  bool _watchdogAdvance(String unconsumed, List<double> unconsumedTs) {
+    final int scanThreshold = max(24, config.reanchorStallThreshold);
+    if (unconsumed.length < scanThreshold) return false;
+    if (targetWordCursor >= _wordCount) return false;
+
+    // 1. Furthest strongly-matched word ahead in the buffer. The
+    // normal skip loop only looks 6 words ahead with a capped free
+    // start; a long garbled/dropped stretch needs a wider scan.
+    final int scanTo = min(_wordCount - 1, targetWordCursor + 16);
+    int? bestWord;
+    WordMatchResult? bestResult;
+    double bestScore = double.infinity;
+    for (int w = targetWordCursor + 1; w <= scanTo; w++) {
+      final result = _matcher.matchWord(
+        asrText: unconsumed,
+        asrTimestamps: unconsumedTs,
+        fullPhonemes: fullPhonemes,
+        refStart: wordBoundaries[w],
+        refEnd: wordBoundaries[w + 1],
+        config: config,
+        isTajweed: isTajweed,
+        freeStartLimit: unconsumed.length,
+      );
+      if (result == null || result.isPartial || result.tokensConsumed <= 0) {
+        continue;
+      }
+      if (result.pathCost > 0.22) continue;
+      // Confirmation by the following word, unless so much speech has
+      // accumulated that waiting longer cannot disambiguate further.
+      final bool confirmed = _skipConfirmed(result, w, unconsumed, unconsumedTs) ||
+          (unconsumed.length >= scanThreshold * 2 && result.pathCost <= 0.18);
+      if (!confirmed) continue;
+      // Prefer the nearest strong match; only a clearly better match
+      // further ahead wins, so a later refrain cannot steal the jump.
+      final double score = result.pathCost + (w - targetWordCursor) * 0.01;
+      if (score < bestScore) {
+        bestScore = score;
+        bestWord = w;
+        bestResult = result;
+      }
+    }
+
+    if (bestWord != null && bestResult != null) {
+      final int w = bestWord;
+      final WordMatchResult result = bestResult;
+      debugLog(
+        '🐕 [WATCHDOG] Cursor stuck at $targetWordCursor with '
+        '${unconsumed.length} unconsumed tokens; jumping to matched '
+        'word $w (cost ${result.pathCost.toStringAsFixed(2)})',
+      );
+      final String leadingSpeech = result.leadingSkipped > 0
+          ? unconsumed.substring(
+              0, min(result.leadingSkipped, unconsumed.length))
+          : '';
+      final bool wholeWordWrong = result.leadingSkipped >= 3 &&
+          _isWholeWordSubstitution(
+              _getWordReference(targetWordCursor), leadingSpeech);
+      for (int skipped = targetWordCursor; skipped < w; skipped++) {
+        if (skipped == targetWordCursor && wholeWordWrong) {
+          _commitRed(skipped, skipped, heard: leadingSpeech);
+        } else {
+          _commitUncertain(skipped, result, heard: '');
+        }
+      }
+      _commitVerdict(w, result, unconsumed, unconsumedTs);
+      asrCharAnchor += result.tokensConsumed;
+      targetWordCursor = w + 1;
+      _watchdogForcedAdvances = 0;
+      _pendingTail = null;
+      return true;
+    }
+
+    // 2. Nothing ahead matches after a long stall: force one word of
+    // progress as yellow unsure. Bounded per stall so a huge garbled
+    // buffer cannot cascade through the whole surah in one call; new
+    // tokens re-arm it.
+    final int hardThreshold = max(64, scanThreshold * 2);
+    if (unconsumed.length < hardThreshold) return false;
+    if (_watchdogForcedAdvances >= 4) return false;
+    final int w = targetWordCursor;
+    final int refLen = wordBoundaries[w + 1] - wordBoundaries[w];
+    final int consume = min(unconsumed.length, max(4, refLen));
+    debugLog(
+      '🐕 [WATCHDOG] No match ahead of word $w after '
+      '${unconsumed.length} tokens; forcing advance (yellow unsure)',
+    );
+    _commitUncertain(
+      w,
+      const WordMatchResult(
+        pathCost: 1.0,
+        tokensConsumed: 0,
+        cleanAsr: '',
+        timestamps: [],
+        trace: [],
+      ),
+      heard: unconsumed.substring(0, consume),
+    );
+    asrCharAnchor += consume;
+    targetWordCursor = w + 1;
+    _watchdogForcedAdvances++;
+    _pendingTail = null;
+    return true;
+  }
+
   // ─────────────────────────────────────────────────────────────────────────────
   // REREAD REWIND
   // The reciter repeats earlier words (restarting the ayah, or correcting a
@@ -475,16 +698,23 @@ class DictationSequencer {
   // are cleared via neutral events so highlights reset and the repeated
   // recitation is tracked fresh.
   // ─────────────────────────────────────────────────────────────────────────────
-  bool _attemptRereadRewind(String unconsumed, List<double> unconsumedTs) {
+  bool _attemptRereadRewind(String unconsumed, List<double> unconsumedTs,
+      {bool ayahStartOnly = false, double? maxScore}) {
     if (targetWordCursor == 0 || unconsumed.length < 4) return false;
     const int lookbackWords = 48;
     const double maxCost = 0.20;
+    // Restarting an ayah to correct it is the common reread: the first
+    // word may be garbled or pronounced differently from the first
+    // attempt, so an ayah-start candidate gets a slightly wider cost
+    // allowance, still requiring following-word confirmation.
+    const double ayahStartMaxCost = 0.28;
     final int from = max(0, targetWordCursor - lookbackWords);
 
     int? bestWord;
     double bestScore = double.infinity;
 
     for (int w = from; w < targetWordCursor; w++) {
+      if (ayahStartOnly && !_isAyahStart(w)) continue;
       final result = _matcher.matchWord(
         asrText: unconsumed,
         asrTimestamps: unconsumedTs,
@@ -497,7 +727,10 @@ class DictationSequencer {
       if (result == null || result.isPartial || result.tokensConsumed <= 0) {
         continue;
       }
-      if (result.pathCost > maxCost) continue;
+      final bool ayahStart = _isAyahStart(w);
+      if (result.pathCost > (ayahStart ? ayahStartMaxCost : maxCost)) {
+        continue;
+      }
 
       final int consumed = result.tokensConsumed;
       final String rest =
@@ -531,9 +764,12 @@ class DictationSequencer {
           if (result.pathCost > 0.10) continue;
           score = result.pathCost + 0.05;
         } else {
-          if (confirm.pathCost > maxCost) continue;
+          if (confirm.pathCost > (ayahStart ? 0.25 : maxCost)) continue;
           score = result.pathCost + confirm.pathCost;
         }
+        // Prefer an ayah restart over an equally good mid-ayah match:
+        // repeating the ayah to correct it starts at its first word.
+        if (ayahStart) score -= 0.02;
       }
 
       // Prefer the best-scoring candidate; on ties prefer the nearest
@@ -548,6 +784,7 @@ class DictationSequencer {
     }
 
     if (bestWord == null) return false;
+    if (maxScore != null && bestScore > maxScore) return false;
     // Mutashabihat: a far rewind (e.g. to an earlier refrain) needs
     // longer confirmed context than a near ayah restart.
     if (targetWordCursor - bestWord > 16 && unconsumed.length < 14) {
@@ -556,25 +793,18 @@ class DictationSequencer {
     final int target = bestWord;
     debugLog(
       '⏪ [REREAD] Rewinding cursor $targetWordCursor -> $target '
-      '(score ${bestScore.toStringAsFixed(2)})',
+      '(score ${bestScore.toStringAsFixed(2)}'
+      '${_isAyahStart(target) ? ', ayah restart' : ''})',
     );
-    // Clear old verdicts from the rewind point on (descending so the UI's
-    // active ayah settles on the rewound word).
-    final committed = <int>{
-      ...committedGreenWords.where((w) => w >= target),
-      ...committedRedWords.where((w) => w >= target),
-    }.toList()
-      ..sort((a, b) => b.compareTo(a));
-    for (final w in committed) {
-      onEvent(WordMatchedEvent(
-        wordId: w,
-        surahNumber: currentSurahNumber,
-        cleanAsr: '',
-        isNeutral: true,
-      ).toMap());
-    }
-    committedGreenWords.removeWhere((w) => w >= target);
-    committedRedWords.removeWhere((w) => w >= target);
+    // Reset every verdict the repeated pass will re-track: from the
+    // rewind point through the furthest word already read, and at
+    // least through the end of the ayah being repeated. No stale
+    // verdict survives ahead of the cursor, so the store (and any
+    // mistake counter reading it) counts only the new pass.
+    final int resetThrough = ayahStartWords.isEmpty
+        ? targetWordCursor
+        : max(targetWordCursor, _ayahEndExclusive(target) - 1);
+    _resetVerdictsFrom(target, resetThrough);
     targetWordCursor = target;
     _pendingTail = null;
     lastMatchedPhoneme = null;
@@ -733,28 +963,27 @@ class DictationSequencer {
     _pendingTail = null;
     lastMatchedPhoneme = null;
     if (targetWordCursor > oldCursor) {
-      // Words jumped over were skipped or misrecited: flag them red
-      // instead of silently following the divergence.
+      // Words jumped over have no per-word heard evidence: they may
+      // have been skipped, misrecited, or simply dropped/lagged by
+      // the recognizer while tracking was lost. Flag them yellow
+      // unsure instead of red; never fabricate heard speech for them.
       for (int w = oldCursor; w < targetWordCursor; w++) {
-        _commitRed(w, targetWordCursor);
+        _commitUncertain(
+          w,
+          const WordMatchResult(
+            pathCost: 1.0,
+            tokensConsumed: 0,
+            cleanAsr: '',
+            timestamps: [],
+            trace: [],
+          ),
+          heard: '',
+        );
       }
-    } else {
-      // Backward recovery: clear verdicts from the new position on.
-      final committed = <int>{
-        ...committedGreenWords.where((w) => w >= targetWordCursor),
-        ...committedRedWords.where((w) => w >= targetWordCursor),
-      }.toList()
-        ..sort((a, b) => b.compareTo(a));
-      for (final w in committed) {
-        onEvent(WordMatchedEvent(
-          wordId: w,
-          surahNumber: currentSurahNumber,
-          cleanAsr: '',
-          isNeutral: true,
-        ).toMap());
-      }
-      committedGreenWords.removeWhere((w) => w >= targetWordCursor);
-      committedRedWords.removeWhere((w) => w >= targetWordCursor);
+    } else if (targetWordCursor < oldCursor) {
+      // Backward recovery: reset verdicts from the new position
+      // through the furthest word already read (see reread rewind).
+      _resetVerdictsFrom(targetWordCursor, oldCursor);
     }
   }
   // ─────────────────────────────────────────────────────────────────────────────
@@ -882,7 +1111,14 @@ class DictationSequencer {
             config.standardDeletionCost,
             config.acousticConfusionCost);
         wordCost += cost;
-        if (cost >= 1.0 && !PhoneticCostEngine.isTashkeel(refCode)) {
+        // Madd/weak deletions are not hard errors: CTC routinely
+        // under-emits long vowels (ا و ي ۥ ۦ) and hamza variants on a
+        // correct reading, so a missing madd must not count toward a
+        // red verdict or paint its letter as a mistake.
+        if (cost >= 1.0 &&
+            !PhoneticCostEngine.isTashkeel(refCode) &&
+            !PhoneticCostEngine.isMaddVowel(refCode) &&
+            !PhoneticCostEngine.isWeakLetter(refCode)) {
           hardErrors++;
           final pos = consonantPos[align.refIdx];
           if (pos != null) errorLetters.add(pos);
@@ -891,19 +1127,19 @@ class DictationSequencer {
     }
     final norm = wordCost / refLen;
     final letters = errorLetters.toList()..sort();
-    // Two or more hard consonant errors corroborate each other: the
-    // word as a whole is wrong = whole-word red. Exactly one hard error
-    // is a letter mistake: amber word, that letter red (tier 1 below).
-    // Final calibration (v29): RED only when the word is definitely
-    // wrong — two+ hard consonant errors dominating the word (or a
-    // whole-word substitution, handled by the caller). A single hard
-    // error, even in a short word, is YELLOW = unsure / not heard
-    // well, never red: one ASR mishearing must not accuse the reader.
-    if (hardErrors >= 2 && norm >= 0.30) {
-      return (tier: 2, errorLetters: const [], letterCount: letterCount, isHaraka: false);
-    }
-    if (norm > 0.34 && hardErrors >= 1) {
-      return (tier: 1, errorLetters: letters, letterCount: letterCount, isHaraka: false);
+    // RED only when the word is definitely wrong: at least two hard
+    // consonant errors, those errors dominating the word's letters
+    // (>= half), and a high overall cost. Two mishearings inside a
+    // long word, or errors that do not dominate, are YELLOW = unsure
+    // with the error letters red on amber. A single hard error is
+    // likewise a letter mistake, never whole-word red: one ASR
+    // mishearing must not accuse the reader.
+    if (hardErrors >= 2 &&
+        hardErrors / letterCount >= 0.5 &&
+        norm >= 0.40) {
+      // Keep the error letters: a frontier-capped red renders as amber
+      // with those letters red instead of an unexplained yellow.
+      return (tier: 2, errorLetters: letters, letterCount: letterCount, isHaraka: false);
     }
     // Amber requires an actual hard consonant error. Vowel/harakat cost
     // alone (norm) or extra inserted speech before a correctly-read word
@@ -934,18 +1170,29 @@ class DictationSequencer {
   }
 
   /// True when [spoken] is a whole different word standing in for [ref]:
-  /// word-sized speech whose consonant skeleton shares at most 40% with
+  /// word-sized speech whose consonant skeleton shares at most 34% with
   /// the expected word (counting acoustic confusions as shared, so ASR
-  /// garble of a correct reading stays amber). Speech containing the
-  /// expected word (an inserted extra word before it) is not a
-  /// substitution.
+  /// garble of a correct reading stays amber). Short reference words
+  /// (skeleton < 4) never qualify: too little evidence to call a whole
+  /// word definitely wrong. Speech containing the expected word (an
+  /// inserted extra word before it) is not a substitution.
   bool _isWholeWordSubstitution(String ref, String spoken) {
     final r = _skeleton(ref);
     final s = _skeleton(spoken);
-    if (r.length < 3 || s.length < 4) return false;
+    if (r.length < 4 || s.length < 4) return false;
     if (s.length < r.length * 0.55) return false;
     if (s.length > r.length * 1.9) return false;
-    return _skeletonSimilarity(ref, spoken) <= 0.50;
+    return _skeletonSimilarity(ref, spoken) <= 0.34;
+  }
+
+  /// Fraction of the heard skeleton explained by [ref] in order. High
+  /// coverage with low reference similarity means a lagging partial of
+  /// the expected word, not a wrong word.
+  double _skeletonCoverage(String spoken, String ref) {
+    final r = _skeleton(ref);
+    final s = _skeleton(spoken);
+    if (r.isEmpty || s.isEmpty) return 0;
+    return _skeletonSimilarity(ref, spoken) * r.length / s.length;
   }
 
   double _skeletonSimilarity(String ref, String spoken) {
@@ -968,21 +1215,56 @@ class DictationSequencer {
     return dp[s.length] / r.length;
   }
 
+  /// Speech actually aligned to word [w] in [result]'s trace, so a
+  /// merged (wasl) match never presents the neighbouring word's speech
+  /// as this word's heard evidence. Empty when the trace has no
+  /// aligned speech for the word.
+  String _heardForWord(int w, WordMatchResult result, String slicedAsr) {
+    final int refStart = wordBoundaries[w];
+    final int refEnd = wordBoundaries[w + 1];
+    int lo = -1, hi = -1;
+    for (final align in result.trace) {
+      if (align.refIdx < refStart || align.refIdx >= refEnd) continue;
+      if (align.predIdx < 0) continue;
+      if (lo < 0 || align.predIdx < lo) lo = align.predIdx;
+      if (align.predIdx > hi) hi = align.predIdx;
+    }
+    if (lo < 0 || hi < lo || lo >= slicedAsr.length) return '';
+    return slicedAsr.substring(lo, min(hi + 1, slicedAsr.length));
+  }
+
   void _commitVerdict(
     int w,
     WordMatchResult result,
     String slicedAsr,
     List<double> slicedTs, {
     int insertedSpeech = 0,
+    bool capRedAtFrontier = false,
   }) {
     final verdict = _verdictTier(w, result, slicedAsr, insertedSpeech);
-    final tier = verdict.tier;
+    var tier = verdict.tier;
+    if (capRedAtFrontier && tier == 2) {
+      // Stop-flush frontier: the recognizer may simply not have
+      // emitted the word's tail yet, so a red built on a lagging
+      // partial is capped at yellow unsure — unless the heard speech
+      // is a strict whole-word substitution, which is definite.
+      final int heardStart =
+          min(result.leadingSkipped, slicedAsr.length);
+      final int heardEnd = min(
+          max(result.tokensConsumed, heardStart), slicedAsr.length);
+      final String heard = slicedAsr.substring(heardStart, heardEnd);
+      if (!_isWholeWordSubstitution(_getWordReference(w), heard)) {
+        tier = 1;
+      }
+    }
     if (tier == 1) {
+      final String heard = _heardForWord(w, result, slicedAsr);
       _commitUncertain(w, result,
           errorLetters: verdict.errorLetters,
           letterCount: verdict.letterCount,
           slicedTs: slicedTs,
-          isHaraka: verdict.isHaraka);
+          isHaraka: verdict.isHaraka,
+          heard: heard.isEmpty ? null : heard);
       return;
     }
     if (tier == 2) {
@@ -999,7 +1281,9 @@ class DictationSequencer {
           wordId: w,
           surahNumber: currentSurahNumber,
           score: max(0.0, 1.0 - result.pathCost),
-          cleanAsr: result.cleanAsr,
+          cleanAsr: _heardForWord(w, result, slicedAsr).isEmpty
+              ? result.cleanAsr
+              : _heardForWord(w, result, slicedAsr),
           isRed: true,
           isNeutral: false,
           expectedPhonemes: _getWordReference(w),
@@ -1023,21 +1307,27 @@ class DictationSequencer {
       {List<int> errorLetters = const [],
       int letterCount = 0,
       List<double> slicedTs = const [],
-      bool isHaraka = false}) {
+      bool isHaraka = false,
+      String? heard}) {
     if (committedGreenWords.contains(w) || committedRedWords.contains(w)) {
       return;
     }
     committedGreenWords.add(w);
+    // [heard] overrides the match's cleanAsr when the match belongs to
+    // a different (following) word: a skipped word's evidence is only
+    // the speech attributable to it, possibly none. Never present the
+    // next word's speech or reference as what was heard for this word.
+    final String heardText = heard ?? result.cleanAsr;
     debugLog(
       '🟠 [TENTATIVE] Word $w (Ref: "${_getWordReference(w)}") '
-      '-> ASR: "${result.cleanAsr}" (cost=${result.pathCost.toStringAsFixed(2)})',
+      '-> ASR: "$heardText" (cost=${result.pathCost.toStringAsFixed(2)})',
     );
     onEvent(
       WordMatchedEvent(
         wordId: w,
         surahNumber: currentSurahNumber,
         score: max(0.0, 1.0 - result.pathCost),
-        cleanAsr: result.cleanAsr,
+        cleanAsr: heardText,
         isRed: false,
         isNeutral: false,
         isUncertain: true,
@@ -1118,10 +1408,10 @@ class DictationSequencer {
     committedRedWords.add(w);
 
     final String refText = _getWordReference(w);
-    final String matchedRefText = _getWordReference(matchedWordIndex);
 
     debugLog(
-      '❌ [RED] Word $w (Ref: "$refText") skipped because lookahead matched Word $matchedWordIndex (Ref: "$matchedRefText")',
+      '❌ [RED] Word $w (Ref: "$refText") heard: "$heard" '
+      '(lookahead matched Word $matchedWordIndex)',
     );
 
     onEvent(
@@ -1129,12 +1419,11 @@ class DictationSequencer {
         wordId: w,
         surahNumber: currentSurahNumber,
         score: 0.0,
-        // Skipped word: heard = the word he actually went on to read
-        // (empty only when it is the same word, dialog then explains
-        // it was not heard). Expected always filled for the sheet.
-        cleanAsr: heard.isNotEmpty
-            ? heard
-            : (matchedWordIndex == w ? '' : matchedRefText),
+        // Heard is only ever speech actually attributed to this word.
+        // Never fabricate it from the next expected reference: an
+        // empty heard with a red verdict downgrades to yellow in the
+        // UI evidence rule instead of showing invented evidence.
+        cleanAsr: heard,
         isRed: true,
         isNeutral: false,
         expectedPhonemes: refText,

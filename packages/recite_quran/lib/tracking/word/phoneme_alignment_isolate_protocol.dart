@@ -33,6 +33,10 @@ sealed class IsolateCommand {
           forceClear: map['forceClear'] as bool? ?? false,
           startGlobalWord: map['startGlobalWord'] as int? ?? 0,
           wordRules: wordRules,
+          ayahStartWords: (map['ayahStartWords'] as List?)
+                  ?.map((e) => (e as num).toInt())
+                  .toList() ??
+              const [],
         );
 
       case 'sync_stream':
@@ -95,6 +99,11 @@ class SetSurahReferenceCommand extends IsolateCommand {
   final int startGlobalWord;
   final List<List<WordTajweedRule>>? wordRules;
 
+  /// Global word indices where each ayah starts, for reread-restart
+  /// detection: repeating an ayah to correct it rewinds to its start
+  /// and resets that ayah's verdicts instead of double-counting them.
+  final List<int> ayahStartWords;
+
   const SetSurahReferenceCommand({
     required this.fullPhonemes,
     required this.boundaries,
@@ -103,6 +112,7 @@ class SetSurahReferenceCommand extends IsolateCommand {
     this.forceClear = false,
     this.startGlobalWord = 0,
     this.wordRules,
+    this.ayahStartWords = const [],
   });
 
   @override
@@ -117,6 +127,7 @@ class SetSurahReferenceCommand extends IsolateCommand {
         'wordRules': wordRules
             ?.map((list) => list.map((r) => r.toMap()).toList())
             .toList(),
+        'ayahStartWords': ayahStartWords,
       };
 }
 
@@ -230,6 +241,7 @@ sealed class IsolateEvent {
           startSec: (map['start_sec'] as num?)?.toDouble() ?? 0,
           endSec: (map['end_sec'] as num?)?.toDouble() ?? 0,
           isHaraka: map['is_haraka'] as bool? ?? false,
+          isPauseHint: map['is_pause_hint'] as bool? ?? false,
         );
 
       case 'debug':
@@ -271,6 +283,12 @@ class WordMatchedEvent extends IsolateEvent {
   final double endSec;
   final bool isHaraka;
 
+  /// Tentative pause hint (unmatched speech at a speech pause), not a
+  /// committed verdict: the UI clears it once recitation passes the
+  /// word, including into a later ayah. Genuine letter/harakat amber
+  /// verdicts never carry this flag and are never auto-cleared.
+  final bool isPauseHint;
+
   const WordMatchedEvent({
     required this.wordId,
     this.surahNumber = 0,
@@ -286,6 +304,7 @@ class WordMatchedEvent extends IsolateEvent {
     this.startSec = 0,
     this.endSec = 0,
     this.isHaraka = false,
+    this.isPauseHint = false,
   });
 
   @override
@@ -305,6 +324,7 @@ class WordMatchedEvent extends IsolateEvent {
         'start_sec': startSec,
         'end_sec': endSec,
         'is_haraka': isHaraka,
+        'is_pause_hint': isPauseHint,
       };
 }
 

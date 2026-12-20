@@ -102,6 +102,7 @@ class PhonemeAlignmentIsolate {
     int startGlobalWord = 0,
     int surahNumber = 0,
     List<List<WordTajweedRule>>? wordRules,
+    List<int> ayahStartWords = const [],
   }) {
     send(
       SetSurahReferenceCommand(
@@ -112,6 +113,7 @@ class PhonemeAlignmentIsolate {
         forceClear: forceClear,
         startGlobalWord: startGlobalWord,
         wordRules: wordRules,
+        ayahStartWords: ayahStartWords,
       ),
     );
   }

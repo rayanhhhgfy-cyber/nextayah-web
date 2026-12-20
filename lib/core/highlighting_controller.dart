@@ -107,8 +107,29 @@ class HighlightStore {
   void markNeutral(int surah, int ayah, int wordIndex) =>
       setWordStatus(surah, ayah, wordIndex, 4);
 
+  /// Removes a word's stored verdict entirely (back to unspoken), e.g.
+  /// when a reread revision replaces a red/yellow verdict with a
+  /// tentative uncertain one that lives outside the store.
+  void clearWord(int surah, int ayah, int wordIndex) {
+    final key = QuranCoordinate.packWordKey(surah, ayah, wordIndex);
+    if (_states.remove(key) != null) {
+      final ayahKey = QuranCoordinate.packAyahKey(surah, ayah);
+      final count = (_ayahHighlightCounts[ayahKey] ?? 1) - 1;
+      if (count <= 0) {
+        _ayahHighlightCounts.remove(ayahKey);
+      } else {
+        _ayahHighlightCounts[ayahKey] = count;
+      }
+    }
+    _errors.remove(key);
+  }
+
   void markAyahCompleted(int surah, int ayah) {
     (_completedAyahs[surah] ??= {}).add(ayah);
+  }
+
+  void unmarkAyahCompleted(int surah, int ayah) {
+    _completedAyahs[surah]?.remove(ayah);
   }
 
   // ── Reads ──
@@ -230,8 +251,16 @@ class WordMistake {
 /// controller. They never need separate branches or conditional code per mode.
 class HighlightingController extends rq.HighlightingController {
   final HighlightStore _store = HighlightStore();
-  // Local-only pause hints; never merge these into remote verdict snapshots.
+  // Local-only tentative amber words; never merge these into remote
+  // verdict snapshots.
   final Set<int> _uncertainWords = {};
+
+  /// Subset of uncertain/held words that are only pause hints
+  /// (unmatched speech at a pause), not committed verdicts. Pause
+  /// amber clears once recitation passes the word — including into a
+  /// later ayah. Genuine letter/harakat amber (error letters) is not
+  /// in this set and is never auto-cleared by being passed.
+  final Set<int> _pauseHintKeys = {};
 
   /// v29: tentative amber verdicts are HELD before painting. Streaming
   /// ASR verdicts lag ~2 words behind speech, so a word read correctly
@@ -357,7 +386,9 @@ class HighlightingController extends rq.HighlightingController {
 
   void _handleUncertainWord(
       int surah, int ayah, int phonemeWord, bool uncertain,
-      {List<int>? errorLetters, int wordLetterCount = 0}) {
+      {List<int>? errorLetters,
+      int wordLetterCount = 0,
+      bool isPauseHint = false}) {
     if (isAudioActive || isRemoteReciting || _isRetargeting) return;
     final verse = repository.getVerse(surah, ayah);
     if (verse == null) return;
@@ -365,41 +396,84 @@ class HighlightingController extends rq.HighlightingController {
       final mapped = w < verse.wordMap.length ? verse.wordMap[w] : w;
       if (mapped != phonemeWord) continue;
       final key = QuranCoordinate.packWordKey(surah, ayah, w);
-      if (uncertain) {
+      if (!uncertain) {
+        // Resolved by a following verdict (green/red/yellow/neutral).
+        // The verdict itself is ingested from the engine store, which
+        // also clears stale mistake/letter records on a downgrade.
+        final held = _pendingUncertain.remove(key);
+        held?.cancel();
+        _pauseHintKeys.remove(key);
+        if (_uncertainWords.remove(key)) {
+          _errorLetters.remove(key);
+          onLocalWordObservation?.call(surah, ayah, w, 0);
+          globalRevision.value++;
+          notifyListeners();
+        }
+        continue;
+      }
+      if (isPauseHint) {
+        // A pause hint never downgrades an existing verdict or a
+        // genuine tentative amber already held/painted for the word.
         if (_store.getWordStatus(surah, ayah, w) != 0 ||
             _uncertainWords.contains(key) ||
             _pendingUncertain.containsKey(key)) {
           continue;
         }
-        // Hold the amber paint (see _pendingUncertain): only paint if
-        // still unresolved after the hold window.
-        _pendingUncertain[key] = Timer(_uncertainHold, () {
-          _pendingUncertain.remove(key);
-          if (_store.getWordStatus(surah, ayah, w) != 0) return;
+        _pauseHintKeys.add(key);
+      } else {
+        // Genuine tentative verdict (letter/harakat amber or an
+        // evidence-less red downgrade). It supersedes a pause hint
+        // and downgrades a stored verdict from an earlier pass: a
+        // reread that now reads unsure must not stay red/yellow.
+        _pauseHintKeys.remove(key);
+        if (_uncertainWords.contains(key)) {
           if (errorLetters != null && errorLetters.isNotEmpty) {
             _errorLetters[key] =
                 (letters: errorLetters, count: wordLetterCount);
-          }
-          if (_uncertainWords.add(key)) {
-            onLocalWordObservation?.call(surah, ayah, w, 5);
             globalRevision.value++;
             notifyListeners();
           }
-        });
-        continue;
-      } else if (_pendingUncertain.containsKey(key)) {
-        // Resolved while held: yellow never painted.
+          continue;
+        }
+        if (_store.getWordStatus(surah, ayah, w) != 0) {
+          _store.clearWord(surah, ayah, w);
+        }
+        // Replace any held pause-hint timer so its captured (empty)
+        // letter detail cannot swallow this genuine verdict.
         _pendingUncertain.remove(key)?.cancel();
-        continue;
-      } else if (_uncertainWords.remove(key)) {
-        _errorLetters.remove(key);
-        onLocalWordObservation?.call(surah, ayah, w, 0);
-      } else {
-        continue;
       }
-      globalRevision.value++;
-      notifyListeners();
+      // Hold the amber paint (see _pendingUncertain): only paint if
+      // still unresolved after the hold window.
+      _pendingUncertain[key] = Timer(_uncertainHold, () {
+        _pendingUncertain.remove(key);
+        if (_store.getWordStatus(surah, ayah, w) != 0) {
+          _pauseHintKeys.remove(key);
+          return;
+        }
+        if (errorLetters != null && errorLetters.isNotEmpty) {
+          _errorLetters[key] =
+              (letters: errorLetters, count: wordLetterCount);
+        }
+        if (_uncertainWords.add(key)) {
+          onLocalWordObservation?.call(surah, ayah, w, 5);
+          globalRevision.value++;
+          notifyListeners();
+        }
+      });
     }
+  }
+
+  /// Drops tentative-amber state (held timers, pause hints, letter and
+  /// mistake records) for every key matching [where]. Held timers must
+  /// be cancelled or they would repaint amber onto a cleared word.
+  void _clearTentativeMetadata(bool Function(int key) where) {
+    for (final key in _pendingUncertain.keys.where(where).toList()) {
+      _pendingUncertain.remove(key)?.cancel();
+    }
+    _uncertainWords.removeWhere(where);
+    _pauseHintKeys.removeWhere(where);
+    _errorLetters.removeWhere((key, _) => where(key));
+    _mistakes.removeWhere((key, _) => where(key));
   }
 
   // ── Package → Controller ingestion (the only read boundary) ──
@@ -463,83 +537,106 @@ class HighlightingController extends rq.HighlightingController {
     }
   }
 
-  /// Receives one ayah's word verdicts from the package into the store.
-  /// Zero-allocation, single-verse fetch, and bails on the first unspoken word.
+  /// Receives one ayah's word verdicts from the package into the store,
+  /// reconciling every word against the engine's current verdict.
+  /// A reread/revision may downgrade a stored verdict (red -> green,
+  /// red/yellow -> neutral, yellow -> green) as well as upgrade it:
+  /// the store must follow the engine, never freeze the first verdict
+  /// it saved. Words the engine has no verdict for are left untouched
+  /// (manual/reanchor marks and tentative amber live outside it).
   void _ingestAyah(int surah, int ayah) {
     final verse = repository.getVerse(surah, ayah);
     if (verse == null) return;
     final int wordCount = verse.uthmaniWords.length;
     for (int w0 = 0; w0 < wordCount; w0++) {
-      final current = _store.getWordStatus(surah, ayah, w0);
-      if (current == 1) {
-        // Already green: check if downgraded to yellow with Tajweed errors
-        if (super.isWordYellow(ayah, w0, surah: surah)) {
+      // Engine verdict: 1 green, 2 yellow (tajweed), 3 red, 4 neutral.
+      final int engineStatus;
+      if (super.isWordRed(ayah, w0, surah: surah)) {
+        engineStatus = 3;
+      } else if (super.isWordYellow(ayah, w0, surah: surah)) {
+        engineStatus = 2;
+      } else if (super.isWordGreen(ayah, w0, surah: surah)) {
+        engineStatus = 1;
+      } else if (super.isWordNeutral(ayah, w0, surah: surah)) {
+        engineStatus = 4;
+      } else {
+        // Unspoken or tentative amber: nothing to ingest, and later
+        // words may still carry revisions, so keep scanning.
+        continue;
+      }
+      if (engineStatus == 4) {
+        // Reread reset: not completed until the new pass finishes it.
+        _store.unmarkAyahCompleted(surah, ayah);
+      }
+      final int current = _store.getWordStatus(surah, ayah, w0);
+      if (engineStatus == current) {
+        if (engineStatus == 2) {
           final errors = super.getWordErrors(ayah, w0, surah: surah);
-          _store.markYellow(surah, ayah, w0, errors);
-          onLocalWordObservation?.call(surah, ayah, w0, 2);
+          if (errors != null && errors.isNotEmpty) {
+            _store.markYellow(surah, ayah, w0, errors);
+          }
         }
         continue;
       }
-      if (current != 0) continue;
-
-      // Word has no verdict yet in store: check engine
-      if (super.isWordGreen(ayah, w0, surah: surah)) {
-        _store.markGreen(surah, ayah, w0);
-        onLocalWordObservation?.call(surah, ayah, w0, 1);
-      } else if (super.isWordYellow(ayah, w0, surah: surah)) {
-        final errors = super.getWordErrors(ayah, w0, surah: surah);
-        _store.markYellow(surah, ayah, w0, errors);
-        onLocalWordObservation?.call(surah, ayah, w0, 2);
-      } else if (super.isWordRed(ayah, w0, surah: surah)) {
-        _store.markRed(surah, ayah, w0);
-        onLocalWordObservation?.call(surah, ayah, w0, 3);
-        onPossibleCorrection?.call(surah, ayah, w0);
-      } else if (super.isWordNeutral(ayah, w0, surah: surah)) {
-        _store.markNeutral(surah, ayah, w0);
-      } else if (getWordStatus(ayah, w0, surah: surah) == 5) {
-        // Uncertain (amber) word: tracking has moved past it. Do NOT stop
-        // ingestion here — following verdicts must still land, otherwise
-        // the cursor sticks on this word while recitation continues.
-        continue;
-      } else {
-        // Sequential recitation: words after the first unspoken word cannot be spoken yet.
-        break;
+      final key = QuranCoordinate.packWordKey(surah, ayah, w0);
+      // The engine verdict supersedes any tentative amber for the word.
+      _pendingUncertain.remove(key)?.cancel();
+      _pauseHintKeys.remove(key);
+      _uncertainWords.remove(key);
+      _errorLetters.remove(key);
+      switch (engineStatus) {
+        case 1:
+          _store.markGreen(surah, ayah, w0);
+          // Downgrade to green: the mistake record is stale.
+          _mistakes.remove(key);
+          onLocalWordObservation?.call(surah, ayah, w0, 1);
+        case 2:
+          _store.markYellow(
+              surah, ayah, w0, super.getWordErrors(ayah, w0, surah: surah));
+          _mistakes.remove(key);
+          onLocalWordObservation?.call(surah, ayah, w0, 2);
+        case 3:
+          _store.markRed(surah, ayah, w0);
+          onLocalWordObservation?.call(surah, ayah, w0, 3);
+          onPossibleCorrection?.call(surah, ayah, w0);
+        case 4:
+          _store.markNeutral(surah, ayah, w0);
+          // Neutral (reread rewind): old mistake/letter records clear
+          // so the repeated recitation is judged fresh.
+          _mistakes.remove(key);
       }
     }
     _resolvePassedUncertain(surah, ayah, wordCount);
   }
 
-
-  /// v28: an uncertain word that later words have passed (a following word
-  /// in the same ayah is green) was read in context — clear its amber so
-  /// correct reading never stays yellow and the cursor never sticks on it.
+  /// A pause hint that recitation has passed — a following word green
+  /// in the same ayah, or any green word in a later ayah of the surah
+  /// — was lag/partial speech, not a mistake: clear its amber and mark
+  /// it green so correct reading never stays yellow. Genuine
+  /// letter/harakat amber is a committed verdict and is never erased
+  /// by being passed; only a reread revision can downgrade it.
   void _resolvePassedUncertain(int surah, int ayah, int wordCount) {
     int lastGreen = -1;
     for (int w = 0; w < wordCount; w++) {
       if (_store.getWordStatus(surah, ayah, w) == 1) lastGreen = w;
     }
-    if (lastGreen <= 0) return;
-    for (int w = 0; w < lastGreen; w++) {
-      final key = QuranCoordinate.packWordKey(surah, ayah, w);
-      final held = _pendingUncertain.remove(key);
-      if (held != null) {
-        // Passed while amber was held: cancel paint, word was read.
-        held.cancel();
-        if (_store.getWordStatus(surah, ayah, w) == 0) {
-          _store.markGreen(surah, ayah, w);
-          onLocalWordObservation?.call(surah, ayah, w, 1);
-        }
-        globalRevision.value++;
-        continue;
+    if (lastGreen < 0) return;
+    // Snapshot: clearing mutates _pauseHintKeys.
+    for (final key in _pauseHintKeys.toList()) {
+      final (s, a, w) = QuranCoordinate.unpackWordKey(key);
+      if (s != surah) continue;
+      final bool passed = a < ayah || (a == ayah && w < lastGreen);
+      if (!passed) continue;
+      _pauseHintKeys.remove(key);
+      _pendingUncertain.remove(key)?.cancel();
+      _uncertainWords.remove(key);
+      _errorLetters.remove(key);
+      _mistakes.remove(key);
+      if (_store.getWordStatus(s, a, w) == 0) {
+        _store.markGreen(s, a, w);
+        onLocalWordObservation?.call(s, a, w, 1);
       }
-      if (_uncertainWords.remove(key)) {
-        _errorLetters.remove(key);
-        if (_store.getWordStatus(surah, ayah, w) == 0) {
-          _store.markGreen(surah, ayah, w);
-          onLocalWordObservation?.call(surah, ayah, w, 1);
-        }
-        globalRevision.value++;
-      }
+      globalRevision.value++;
     }
   }
 
@@ -630,13 +727,13 @@ class HighlightingController extends rq.HighlightingController {
   }) async {
     _manualTargetSurah = surah;
     if (!preserveOtherSurahStates) {
-      _uncertainWords
-          .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 != surah);
+      _clearTentativeMetadata(
+          (key) => QuranCoordinate.unpackWordKey(key).$1 != surah);
       _store.clearAllExceptSurah(surah);
     }
     if (clearTargetSurah) {
-      _uncertainWords
-          .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
+      _clearTentativeMetadata(
+          (key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
       _store.clearSurah(surah);
     }
     // Merge window: the package writes transient coordinates mid-merge;
@@ -1251,7 +1348,7 @@ class HighlightingController extends rq.HighlightingController {
   @override
   void clearHighlightsFromAyah(int startAyah, {int? surah}) {
     final s = surah ?? targetSurah;
-    _uncertainWords.removeWhere((key) {
+    _clearTentativeMetadata((key) {
       final c = QuranCoordinate.unpackWordKey(key);
       return c.$1 == s && c.$2 >= startAyah;
     });
@@ -1263,8 +1360,8 @@ class HighlightingController extends rq.HighlightingController {
 
   @override
   void clearHighlightsForSurah(int surah) {
-    _uncertainWords
-        .removeWhere((key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
+    _clearTentativeMetadata(
+        (key) => QuranCoordinate.unpackWordKey(key).$1 == surah);
     _store.clearSurah(surah);
     super.clearHighlightsForSurah(surah);
     globalRevision.value++;
@@ -1349,6 +1446,9 @@ class HighlightingController extends rq.HighlightingController {
     }
     _pendingUncertain.clear();
     _uncertainWords.clear();
+    _pauseHintKeys.clear();
+    _errorLetters.clear();
+    _mistakes.clear();
     _store.clearAll();
     _remoteActiveWord = null;
     _manualTargetSurah = 0;

@@ -71,8 +71,25 @@ class SurahHighlightStore {
     ((_errors[surah] ??= {})[ayah] ??= {})[wordIndex] = errors;
   }
 
+  /// Removes a word's verdict entirely (back to unspoken), e.g. when a
+  /// reread revision replaces a red/green verdict with a tentative
+  /// uncertain one that lives outside this store.
+  void clearWord(int surah, int ayah, int wordIndex) {
+    _green[surah]?[ayah]?.remove(wordIndex);
+    _red[surah]?[ayah]?.remove(wordIndex);
+    _yellow[surah]?[ayah]?.remove(wordIndex);
+    _neutral[surah]?[ayah]?.remove(wordIndex);
+    _errors[surah]?[ayah]?.remove(wordIndex);
+  }
+
   void markAyahCompleted(int surah, int ayah) {
     (_completedAyahs[surah] ??= {}).add(ayah);
+  }
+
+  /// A reread restart resets the ayah: it is no longer completed until
+  /// the repeated pass finishes it again.
+  void unmarkAyahCompleted(int surah, int ayah) {
+    _completedAyahs[surah]?.remove(ayah);
   }
 
   // ── Reads ──

@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../core/highlighting_controller.dart';
 import '../core/app_state.dart';
+import '../core/hifz_peek.dart';
 
 /// Pure helper for generating high-performance, styled [InlineSpan] lists for Quranic verses.
 /// Handles zero-GPU blur hiding for unrecited words, and word gesture binding.
@@ -17,6 +18,13 @@ class VerseSpanBuilder {
     bool isBlurEffective = false,
   }) {
     if (isAutoScrolling) return colors.text;
+    final int s = surah ??
+        (controller.targetSurah != 0
+            ? controller.targetSurah
+            : AppState.instance.lastSurah);
+    if (HifzPeek.instance.isRevealed(s, ayah, wordIndex)) {
+      return colors.text;
+    }
     return QuranInteractionService.resolveWordDisplayColor(
       ayah: ayah,
       wordIndex: wordIndex,

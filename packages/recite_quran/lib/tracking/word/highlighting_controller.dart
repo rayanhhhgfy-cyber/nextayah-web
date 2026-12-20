@@ -147,6 +147,12 @@ class HighlightingController extends ChangeNotifier {
     _currentSurahBoundaries = _calculateBoundaries(phonemeWords);
     final String fullPhonemes = phonemeWords.join('');
 
+    final List<int> ayahStartWords = [
+      for (int i = 0; i < _currentSurahWords.length; i++)
+        if (i == 0 ||
+            _currentSurahWords[i].ayah != _currentSurahWords[i - 1].ayah)
+          i,
+    ];
     _alignmentIsolate.setSurahReference(
       fullPhonemes,
       _currentSurahBoundaries,
@@ -155,13 +161,16 @@ class HighlightingController extends ChangeNotifier {
       startGlobalWord: startGlobalWord,
       surahNumber: _targetSurah,
       wordRules: wordRules,
+      ayahStartWords: ayahStartWords,
     );
   }
 
   /// Unmatched ASR near a pause; not a verified mistake. Coordinates are
   /// phoneme-word indices; consumers map them to displayed Uthmani words.
   void Function(int surah, int ayah, int phonemeWord, bool uncertain,
-      {List<int>? errorLetters, int wordLetterCount})? onUncertainWord;
+      {List<int>? errorLetters,
+      int wordLetterCount,
+      bool isPauseHint})? onUncertainWord;
 
   /// v29: a flagged word (amber letter/haraka mistake or red whole
   /// word) with expected vs heard phonemes and ASR stream seconds,
@@ -218,11 +227,19 @@ class HighlightingController extends ChangeNotifier {
           wordLetterCount: event.wordLetterCount);
     }
     if (event.isUncertain || downgraded) {
+      if (!event.isPauseHint || downgraded) {
+        // Genuine tentative verdict: it supersedes any stored verdict
+        // from an earlier pass, so a reread revision cannot leave a
+        // stale red/green behind in the store. Pause hints are not
+        // verdicts and never clear a stored one.
+        _highlights.clearWord(surah, ayahNum, wordIdInAyah);
+      }
       // Also after finalize(): the stop-flush verdict for the last word
       // arrives after the state leaves tracking and must still render.
       onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true,
           errorLetters: event.errorLetters,
-          wordLetterCount: event.wordLetterCount);
+          wordLetterCount: event.wordLetterCount,
+          isPauseHint: event.isPauseHint && !downgraded);
       return;
     }
     onUncertainWord?.call(surah, ayahNum, wordIdInAyah, false);
@@ -230,6 +247,9 @@ class HighlightingController extends ChangeNotifier {
       _highlights.markRed(surah, ayahNum, wordIdInAyah);
     } else if (event.isNeutral) {
       _highlights.markNeutral(surah, ayahNum, wordIdInAyah);
+      // Reread reset: the ayah being repeated is not completed until
+      // the new pass finishes it.
+      _highlights.unmarkAyahCompleted(surah, ayahNum);
     } else {
       _highlights.markGreen(surah, ayahNum, wordIdInAyah);
     }
