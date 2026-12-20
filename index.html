@@ -51,7 +51,6 @@
        cache-first SW, so repeat loads download none of these again. -->
   <link rel="preload" href="flutter_bootstrap.js?v=30" as="script">
   <link rel="preload" href="main.dart.js?v=30" as="script">
-  <link rel="preload" href="assets/assets/fonts/Cairo-Regular.ttf" as="font" type="font/ttf" crossorigin>
   <script>
     // Preload only the CanvasKit variant this browser will actually load
     // (mirrors flutter_bootstrap.js), never all three.
@@ -62,7 +61,7 @@
       var base = 'canvaskit-v30/' + (chromium ? 'chromium/' : '');
       var wasm = document.createElement('link');
       wasm.rel = 'preload'; wasm.as = 'fetch'; wasm.type = 'application/wasm';
-      wasm.href = base + 'canvaskit.wasm'; wasm.crossOrigin = 'use-credentials';
+      wasm.href = base + 'canvaskit.wasm'; wasm.crossOrigin = 'anonymous';
       document.head.appendChild(wasm);
       var js = document.createElement('link');
       js.rel = 'modulepreload'; js.href = base + 'canvaskit.js';
