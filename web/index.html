@@ -44,11 +44,31 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/Icon-512.png?v=quran" />
 
   <title>Recite Quran - اتلو القران</title>
-  <link rel="manifest" href="manifest.json?v=29">
+  <link rel="manifest" href="manifest.json?v=30">
 
-  <!-- Preload critical Web bootstrap & font resources -->
-  <link rel="preload" href="flutter_bootstrap.js?v=29" as="script">
+  <!-- v30: preload the whole critical path in parallel with HTML parsing.
+       All versioned (?v=30 / canvaskit-v30/) = immutable HTTP cache +
+       cache-first SW, so repeat loads download none of these again. -->
+  <link rel="preload" href="flutter_bootstrap.js?v=30" as="script">
+  <link rel="preload" href="main.dart.js?v=30" as="script">
   <link rel="preload" href="assets/assets/fonts/Cairo-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <script>
+    // Preload only the CanvasKit variant this browser will actually load
+    // (mirrors flutter_bootstrap.js), never all three.
+    (function () {
+      var blink = navigator.vendor === 'Google Inc.' || /Edg\//.test(navigator.userAgent);
+      var chromium = blink && typeof ImageDecoder !== 'undefined' &&
+        typeof Intl !== 'undefined' && 'Segmenter' in Intl;
+      var base = 'canvaskit-v30/' + (chromium ? 'chromium/' : '');
+      var wasm = document.createElement('link');
+      wasm.rel = 'preload'; wasm.as = 'fetch'; wasm.type = 'application/wasm';
+      wasm.href = base + 'canvaskit.wasm'; wasm.crossOrigin = 'use-credentials';
+      document.head.appendChild(wasm);
+      var js = document.createElement('link');
+      js.rel = 'modulepreload'; js.href = base + 'canvaskit.js';
+      document.head.appendChild(js);
+    })();
+  </script>
 
   <style>
     html,
@@ -59,6 +79,37 @@
       height: 100%;
       background: #fdfaf6;
       overflow: hidden;
+    }
+
+    /* Instant cream loading screen (v30): painted with the first HTML,
+       removed as soon as Flutter's first frame mounts. Never a blank page. */
+    #natlu-loading {
+      position: fixed; inset: 0; z-index: 9999;
+      background: #fdfaf6; color: #1a3c34;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 1.1rem; direction: rtl; text-align: center;
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      transition: opacity .35s ease;
+    }
+    #natlu-loading.done { opacity: 0; pointer-events: none; }
+    #natlu-loading .title { font-size: 2rem; font-weight: 700; letter-spacing: .01em; }
+    #natlu-loading .sub { font-size: .95rem; color: #5b7268; margin-top: -.7rem; }
+    #natlu-loading .bar {
+      width: min(240px, 62vw); height: 6px; border-radius: 999px;
+      background: #e7dfd2; overflow: hidden;
+    }
+    #natlu-loading .bar i {
+      display: block; height: 100%; width: 40%; border-radius: 999px;
+      background: linear-gradient(90deg, #0f766e, #c9a227);
+      animation: natlu-slide 1.15s ease-in-out infinite alternate;
+    }
+    @keyframes natlu-slide { from { transform: translateX(160%);} to { transform: translateX(-260%);} }
+    @media (prefers-reduced-motion: reduce) {
+      #natlu-loading .bar i { animation: none; width: 100%; }
+    }
+    #natlu-loading .credit {
+      position: absolute; bottom: 1.4rem; left: 0; right: 0;
+      font-size: .78rem; color: #93a79c; direction: ltr;
     }
 
     /* PWA Banner */
@@ -149,36 +200,16 @@
     // Self-contained Setup Engine (IIFE prevents any global identifier clashes)
     (function () {
 
-      // v29 one-time cache purge: installs stuck on the old dark build
-      // (stale SW serving old main.dart.js) get every cache + SW wiped,
-      // then reload once on the versioned URL. Runs exactly once.
+      // v30: no purge-and-reload. v29 forced every first-time visitor
+      // through a cache wipe + full reload before booting (double load).
+      // index.html/sw.js are no-cache and the v30 SW purges old caches on
+      // activate, so stale builds are replaced without reloading the page.
       try {
-        if (!localStorage.getItem('natlu_build_v29')) {
-          localStorage.setItem('natlu_build_v29', '1');
-          // SharedPreferences (web) theme keys: force cream at storage level too
-          try {
-            for (const k of Object.keys(localStorage)) {
-              if (k.toLowerCase().includes('theme')) localStorage.setItem(k, '"white"');
-            }
-          } catch (_) {}
-          (async () => {
-            try {
-              if ('caches' in window) {
-                for (const k of await caches.keys()) await caches.delete(k);
-              }
-              if ('serviceWorker' in navigator) {
-                for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-              }
-            } catch (_) {}
-            const u = new URL(window.location.href);
-            if (u.searchParams.get('v') !== '28') {
-              u.searchParams.set('v', '28');
-              window.location.replace(u.toString());
-            } else {
-              window.location.reload();
-            }
-          })();
-          return; // do not boot the stale build
+        if (!localStorage.getItem('natlu_build_v30')) {
+          localStorage.setItem('natlu_build_v30', '1');
+          for (const k of Object.keys(localStorage)) {
+            if (k.toLowerCase().includes('theme')) localStorage.setItem(k, '"white"');
+          }
         }
       } catch (_) {}
       const PAGES_DB_NAME = 'MushafPagesDB';
@@ -198,7 +229,7 @@
       // 2. Flutter Web Bootstrapper
       if (!window.registerAppServiceWorker && 'serviceWorker' in navigator) {
         window.registerAppServiceWorker = function () {
-          navigator.serviceWorker.register('sw.js?v=29', { updateViaCache: 'none' })
+          navigator.serviceWorker.register('sw.js?v=30', { updateViaCache: 'none' })
             .then((reg) => { if (navigator.onLine) reg.update().catch(() => {}); })
             .catch((err) => console.warn('[PWA] ServiceWorker error:', err));
         };
@@ -207,11 +238,21 @@
       window.bootFlutterApp = function () {
         if (window._flutterBootStarted) return;
         window._flutterBootStarted = true;
-        if (typeof window.registerAppServiceWorker === 'function') {
-          window.registerAppServiceWorker();
+        // Register the SW only after first paint/idle so its precache never
+        // competes with the critical path; HTTP immutable cache already
+        // makes repeat loads fast before the SW even exists.
+        const registerSW = () => {
+          if (typeof window.registerAppServiceWorker === 'function') {
+            window.registerAppServiceWorker();
+          }
+        };
+        if ('requestIdleCallback' in window) {
+          requestIdleCallback(registerSW, { timeout: 4000 });
+        } else {
+          setTimeout(registerSW, 1500);
         }
         const s = document.createElement('script');
-        s.src = 'flutter_bootstrap.js?v=29';
+        s.src = 'flutter_bootstrap.js?v=30';
         s.async = true;
         (document.head || document.documentElement).appendChild(s);
       };
@@ -317,7 +358,32 @@
 
       // Instant Boot: Start Flutter immediately on page load with zero splash or loading screen
       window.bootFlutterApp();
-      window.hideAppSplash = function () { };
+      // Hide the instant loading screen when Flutter mounts its view.
+      window.hideAppSplash = function () {
+        const el = document.getElementById('natlu-loading');
+        if (el && !el.classList.contains('done')) {
+          el.classList.add('done');
+          setTimeout(() => el.remove(), 450);
+        }
+      };
+      (function watchForFlutter() {
+        const check = () => {
+          if (document.querySelector('flutter-view, flt-glass-pane')) {
+            window.hideAppSplash();
+            return true;
+          }
+          return false;
+        };
+        if (check()) return;
+        const mo = new MutationObserver(() => { if (check()) mo.disconnect(); });
+        mo.observe(document.documentElement, { childList: true, subtree: true });
+        setTimeout(() => {
+          const sub = document.querySelector('#natlu-loading .sub');
+          if (sub && document.getElementById('natlu-loading')) {
+            sub.textContent = 'ما زال التحميل جارياً… تحقق من الاتصال';
+          }
+        }, 12000);
+      })();
 
       window.clearAppCacheAndReload = async function () {
         try {
@@ -337,6 +403,12 @@
 </head>
 
 <body>
+  <div id="natlu-loading" role="status" aria-label="جارٍ التحميل">
+    <div class="title">اتلو القرآن</div>
+    <div class="sub">جارٍ التحميل…</div>
+    <div class="bar"><i></i></div>
+    <div class="credit">Made by Rayyan Aljamal</div>
+  </div>
   <!-- Chromium / Android PWA Install Banner -->
   <div id="pwa-install-banner" class="pwa-banner" style="display: none;">
     <div class="pwa-banner-content">
@@ -379,12 +451,12 @@
     </div>
   </div>
 
-  <script src="js/correction_sound.js" defer></script>
-  <script src="js/phonetic_search_bridge.js" defer></script>
-  <script src="js/pwa_install.js" defer></script>
-  <script src="js/qvp.js" defer></script>
-  <script src="js/sherpa-onnx-asr.js" defer></script>
-  <script src="js/sherpa_official_app.js" defer></script>
+  <script src="js/correction_sound.js?v=30" defer></script>
+  <script src="js/phonetic_search_bridge.js?v=30" defer></script>
+  <script src="js/pwa_install.js?v=30" defer></script>
+  <script src="js/qvp.js?v=30" defer></script>
+  <script src="js/sherpa-onnx-asr.js?v=30" defer></script>
+  <script src="js/sherpa_official_app.js?v=30" defer></script>
 </body>
 
 </html>
