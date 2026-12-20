@@ -8,7 +8,7 @@
     content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="تتبع تلاوة القرآن الكريم على جهازك؛ بعض الموارد تتطلب التنزيل أو الاتصال بالإنترنت.">
-  <meta name="theme-color" content="#059669">
+  <meta name="theme-color" content="#fdfaf6">
 
   <!-- Mobile / iOS meta & icons -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -44,10 +44,10 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/Icon-512.png?v=quran" />
 
   <title>Recite Quran - اتلو القران</title>
-  <link rel="manifest" href="manifest.json">
+  <link rel="manifest" href="manifest.json?v=28">
 
   <!-- Preload critical Web bootstrap & font resources -->
-  <link rel="preload" href="flutter_bootstrap.js" as="script">
+  <link rel="preload" href="flutter_bootstrap.js?v=28" as="script">
   <link rel="preload" href="assets/assets/fonts/Cairo-Regular.ttf" as="font" type="font/ttf" crossorigin>
 
   <style>
@@ -148,6 +148,39 @@
 
     // Self-contained Setup Engine (IIFE prevents any global identifier clashes)
     (function () {
+
+      // v28 one-time cache purge: installs stuck on the old dark build
+      // (stale SW serving old main.dart.js) get every cache + SW wiped,
+      // then reload once on the versioned URL. Runs exactly once.
+      try {
+        if (!localStorage.getItem('natlu_build_v28')) {
+          localStorage.setItem('natlu_build_v28', '1');
+          // SharedPreferences (web) theme keys: force cream at storage level too
+          try {
+            for (const k of Object.keys(localStorage)) {
+              if (k.toLowerCase().includes('theme')) localStorage.setItem(k, '"white"');
+            }
+          } catch (_) {}
+          (async () => {
+            try {
+              if ('caches' in window) {
+                for (const k of await caches.keys()) await caches.delete(k);
+              }
+              if ('serviceWorker' in navigator) {
+                for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+              }
+            } catch (_) {}
+            const u = new URL(window.location.href);
+            if (u.searchParams.get('v') !== '28') {
+              u.searchParams.set('v', '28');
+              window.location.replace(u.toString());
+            } else {
+              window.location.reload();
+            }
+          })();
+          return; // do not boot the stale build
+        }
+      } catch (_) {}
       const PAGES_DB_NAME = 'MushafPagesDB';
       const PAGES_STORE_NAME = 'pages';
 
@@ -165,7 +198,7 @@
       // 2. Flutter Web Bootstrapper
       if (!window.registerAppServiceWorker && 'serviceWorker' in navigator) {
         window.registerAppServiceWorker = function () {
-          navigator.serviceWorker.register('sw.js')
+          navigator.serviceWorker.register('sw.js?v=28', { updateViaCache: 'none' })
             .then((reg) => { if (navigator.onLine) reg.update().catch(() => {}); })
             .catch((err) => console.warn('[PWA] ServiceWorker error:', err));
         };
@@ -178,7 +211,7 @@
           window.registerAppServiceWorker();
         }
         const s = document.createElement('script');
-        s.src = 'flutter_bootstrap.js';
+        s.src = 'flutter_bootstrap.js?v=28';
         s.async = true;
         (document.head || document.documentElement).appendChild(s);
       };

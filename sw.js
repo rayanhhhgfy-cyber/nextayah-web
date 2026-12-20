@@ -1,12 +1,12 @@
 // Service Worker for Recite Quran (اتلو القران)
 // Provides best-effort static/dynamic caching and Cross-Origin Isolation (COOP/COEP).
 
-const CACHE_NAME = 'recite-quran-pwa-v27-cream-mushaf';
+const CACHE_NAME = 'recite-quran-pwa-v28-cream-only';
 const PERMANENT_CACHE_NAME = 'recite-quran-permanent-assets';
 
 const STATIC_PRECACHE = [
   './',
-  'index.html',
+  'index.html?v=28',
   'manifest.json',
   'icons/favicon.png',
   'icons/apple-touch-icon.png',
@@ -23,9 +23,9 @@ const STATIC_PRECACHE = [
   'js/sherpa_official_app.js',
   'js/sherpa-onnx-wasm-main-asr.js',
   'wasm/sherpa-onnx-wasm-main-asr.wasm',
-  'flutter_bootstrap.js',
+  'flutter_bootstrap.js?v=28',
   'flutter.js',
-  'main.dart.js',
+  'main.dart.js?v=28',
   'version.json',
   'canvaskit/canvaskit.js',
   'canvaskit/canvaskit.wasm',
@@ -83,10 +83,15 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== CACHE_NAME && !k.includes('permanent'))
+          .filter((k) => k !== CACHE_NAME && k !== PERMANENT_CACHE_NAME)
           .map((k) => caches.delete(k))
       )
     ).then(() => self.clients.claim())
+      .then(() => self.clients.matchAll({ type: 'window' }))
+      .then((clients) => clients.forEach((c) => {
+        // v28: force any page still running the stale dark build to reload
+        if (!c.url.includes('v=28')) c.navigate(c.url.split('?')[0] + '?v=28').catch(() => {});
+      }))
   );
 });
 
@@ -170,6 +175,9 @@ self.addEventListener('fetch', (event) => {
 
   // 1. Navigation requests & entry bootstrap scripts: Network First, fallback to cached
   const isBootstrapOrVersion = url.pathname.endsWith('/flutter_bootstrap.js') ||
+    url.pathname.endsWith('/main.dart.js') ||
+    url.pathname.endsWith('/flutter.js') ||
+    url.pathname.endsWith('/sw.js') ||
     url.pathname.endsWith('/version.json') ||
     url.pathname.endsWith('/manifest.json') ||
     url.pathname.endsWith('/pwa_install.js');
