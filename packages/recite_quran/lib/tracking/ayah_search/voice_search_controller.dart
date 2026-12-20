@@ -83,6 +83,8 @@ class AyahSearchMatch {
         score: score,
         candidates: [this],
         isUnique: true,
+        startWordIdx: startWordIdx,
+        endWordIdx: endWordIdx,
       );
 
   @override
@@ -130,6 +132,8 @@ class VoiceSearchResult {
       score: topMatch!.score,
       candidates: candidates,
       isUnique: isUnique,
+      startWordIdx: topMatch!.startWordIdx,
+      endWordIdx: topMatch!.endWordIdx,
     );
   }
 
@@ -158,6 +162,12 @@ class AnchorResult {
   /// Indicates if this match is uniquely distinguished from all other verses.
   final bool isUnique;
 
+  /// Word offset within [ayah] where the matched span began/ended.
+  /// Free recitation can start mid-ayah; the cursor must land where
+  /// the reader actually is (endWordIdx), not at the ayah start.
+  final int startWordIdx;
+  final int endWordIdx;
+
   /// Whether the match spans across multiple verses.
   bool get isMultiAyah => endAyah != null && endAyah != ayah;
 
@@ -168,6 +178,8 @@ class AnchorResult {
     this.score = 1.0,
     this.candidates = const [],
     this.isUnique = true,
+    this.startWordIdx = 0,
+    this.endWordIdx = 0,
   });
 
   @override

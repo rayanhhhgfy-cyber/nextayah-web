@@ -190,8 +190,15 @@ class HighlightingController extends ChangeNotifier {
     // Ignore delayed results from an earlier Surah after a live retarget.
     if (event.surahNumber != 0 && event.surahNumber != _targetSurah) return;
     final int globalWordId = event.wordId;
-    final bool isRed = event.isRed;
     final String cleanAsr = event.cleanAsr;
+    // v31 evidence rule: never paint red without expected-vs-heard
+    // evidence to show the reader. A red verdict missing either side
+    // (e.g. skipped word with nothing heard) downgrades to yellow
+    // unsure instead of an unexplained red.
+    final bool hasEvidence =
+        event.expectedPhonemes.trim().isNotEmpty && cleanAsr.trim().isNotEmpty;
+    final bool isRed = event.isRed && hasEvidence;
+    final bool downgraded = event.isRed && !hasEvidence;
 
     if (globalWordId < 0 || globalWordId >= _currentSurahWords.length) return;
     final word = _currentSurahWords[globalWordId];
@@ -206,11 +213,11 @@ class HighlightingController extends ChangeNotifier {
           startSec: event.startSec,
           endSec: event.endSec,
           isHaraka: event.isHaraka,
-          isRed: event.isRed,
+          isRed: isRed,
           errorLetters: event.errorLetters,
           wordLetterCount: event.wordLetterCount);
     }
-    if (event.isUncertain) {
+    if (event.isUncertain || downgraded) {
       // Also after finalize(): the stop-flush verdict for the last word
       // arrives after the state leaves tracking and must still render.
       onUncertainWord?.call(surah, ayahNum, wordIdInAyah, true,
@@ -370,13 +377,16 @@ class HighlightingController extends ChangeNotifier {
   /// stopping capture or resetting the Sherpa stream. The caller must gate
   /// ambiguous search results and reject stale session callbacks.
   Future<bool> reanchorLive(int surah, int ayah,
-      {bool Function()? stillActive}) async {
+      {bool Function()? stillActive, int wordOffset = 0}) async {
     await repository.loadSurahAsync(surah);
     if (_state != TrackerState.tracking ||
         (stillActive != null && !stillActive())) return false;
     final verse = repository.getVerse(surah, ayah);
     if (verse == null) return false;
-    final start = repository.getAyahStartGlobalIndex(surah, ayah);
+    // Cursor lands at the matched word offset inside the ayah (free
+    // recitation starting mid-ayah), not back at the ayah start.
+    final start = repository.getAyahStartGlobalIndex(surah, ayah) +
+        wordOffset.clamp(0, verse.phonemeWords.length);
     _targetSurah = surah;
     _currentSurahWords = repository.getSurahWords(surah);
     _currentMatch = VerseMatch(verse: verse, score: 1.0);
@@ -512,6 +522,20 @@ class HighlightingController extends ChangeNotifier {
 
   void startRecordingSession() {
     resumeTracking();
+  }
+
+  /// Watchdog recovery: the recognizer glitched (audio flowing but no
+  /// tokens). Reset the recognizer session in place — same position,
+  /// same highlights — exactly what toggling listening off/on did,
+  /// without the user touching anything.
+  void recoverRecognizerSession() {
+    if (_state != TrackerState.tracking) return;
+    _engine.resetBuffer();
+    _tokenProcessor.reset();
+    _lastProcessedText = '';
+    _expectingNewSegment = true;
+    _lastResetTime = DateTime.now().millisecondsSinceEpoch;
+    notifyListeners();
   }
 
   void unloadEngine() {

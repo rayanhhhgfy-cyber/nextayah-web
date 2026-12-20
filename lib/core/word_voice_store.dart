@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 /// Per-word voice clips for mistake comparison (v29).
@@ -22,6 +23,18 @@ class WordVoiceStore {
   /// wordKey -> WAV bytes of the reader saying that word.
   final Map<int, Uint8List> _clips = {};
 
+  /// v31: full 1.0s of context on BOTH sides of the word, so the
+  /// reader can hear the word inside his recitation and confirm the
+  /// clip really contains it (ASR timestamps can run early).
+  static const double padBeforeSec = 1.0;
+  static const double padAfterSec = 1.0;
+
+  /// wordKey -> (startSec, endSec) ASR timing, kept so the clip can
+  /// be re-cut once the +1s after the word has actually been
+  /// recorded (at flag time it usually has not been yet).
+  final Map<int, ({double start, double end})> _timings = {};
+  final Map<int, Timer> _pendingCuts = {};
+
   void resetSession() {
     _chunks.clear();
     _totalSamples = 0;
@@ -45,8 +58,10 @@ class WordVoiceStore {
   /// Falls back to the last 2.5s when timestamps are unusable.
   Uint8List? cutClip(double startSec, double endSec) {
     if (_chunks.isEmpty) return null;
-    var start = startSec - 0.15;
-    var end = endSec + 0.30;
+    var start = startSec - padBeforeSec;
+    var end = endSec + padAfterSec;
+    // Never past what was recorded: if he stopped, clip ends at stop.
+    if (end > _nowSec) end = _nowSec;
     if (endSec <= 0 || end <= start || end > _nowSec + 2) {
       end = _nowSec;
       start = end - 2.5;
@@ -77,11 +92,36 @@ class WordVoiceStore {
   }
 
   void storeClip(int wordKey, double startSec, double endSec) {
+    _timings[wordKey] = (start: startSec, end: endSec);
     final clip = cutClip(startSec, endSec);
     if (clip != null) _clips[wordKey] = clip;
+    // The +1s after the word is typically not recorded yet when the
+    // word is flagged. Re-cut once it is (or after stop, up to the
+    // last recorded sample) and keep that as the stored clip.
+    _pendingCuts[wordKey]?.cancel();
+    _pendingCuts[wordKey] =
+        Timer(const Duration(milliseconds: 1250), () {
+      _pendingCuts.remove(wordKey);
+      final t = _timings[wordKey];
+      if (t == null) return;
+      final full = cutClip(t.start, t.end);
+      if (full != null) _clips[wordKey] = full;
+    });
   }
 
-  Uint8List? clipFor(int wordKey) => _clips[wordKey];
+  Uint8List? clipFor(int wordKey) {
+    // Re-cut live from the rolling buffer when possible so the clip
+    // always carries the full -1s/+1s recorded so far.
+    final t = _timings[wordKey];
+    if (t != null && _chunks.isNotEmpty) {
+      final fresh = cutClip(t.start, t.end);
+      if (fresh != null && fresh.length >= (_clips[wordKey]?.length ?? 0)) {
+        _clips[wordKey] = fresh;
+        return fresh;
+      }
+    }
+    return _clips[wordKey];
+  }
 
   static Uint8List _encodeWav(Float32List samples) {
     final dataBytes = samples.length * 2;

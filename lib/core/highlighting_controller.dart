@@ -655,12 +655,21 @@ class HighlightingController extends rq.HighlightingController {
 
   @override
   Future<bool> reanchorLive(int surah, int ayah,
-      {bool Function()? stillActive}) async {
+      {bool Function()? stillActive, int wordOffset = 0}) async {
     _beginRetarget();
     try {
-      final ok =
-          await super.reanchorLive(surah, ayah, stillActive: stillActive);
+      final ok = await super.reanchorLive(surah, ayah,
+          stillActive: stillActive, wordOffset: wordOffset);
       if (ok) {
+        // Words up to the matched offset were just read: mark them so
+        // the lead cursor sits at the reader's actual position.
+        final verse = repository.getVerse(surah, ayah);
+        if (verse != null) {
+          final upto = wordOffset.clamp(0, verse.uthmaniWords.length);
+          for (int w = 0; w < upto; w++) {
+            _store.markGreen(surah, ayah, w);
+          }
+        }
         _manualTargetSurah = surah;
         _lastIngestedCoordinate = null;
         onAutoSavePosition?.call(surah, ayah);

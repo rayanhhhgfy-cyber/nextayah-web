@@ -173,8 +173,9 @@ class DictationSequencer {
     onEvent(WordMatchedEvent(
       wordId: targetWordCursor,
       surahNumber: currentSurahNumber,
-      cleanAsr: '',
+      cleanAsr: remaining,
       isUncertain: true,
+      expectedPhonemes: currentRef,
     ).toMap());
   }
 
@@ -195,7 +196,8 @@ class DictationSequencer {
         !committedRedWords.contains(targetWordCursor)) {
       if (_isWholeWordSubstitution(_getWordReference(targetWordCursor),
           currentSegmentAsrText.substring(asrCharAnchor))) {
-        _commitRed(targetWordCursor, targetWordCursor);
+        _commitRed(targetWordCursor, targetWordCursor,
+            heard: currentSegmentAsrText.substring(asrCharAnchor));
         targetWordCursor++;
         return;
       }
@@ -943,7 +945,7 @@ class DictationSequencer {
     if (r.length < 3 || s.length < 4) return false;
     if (s.length < r.length * 0.55) return false;
     if (s.length > r.length * 1.9) return false;
-    return _skeletonSimilarity(ref, spoken) <= 0.40;
+    return _skeletonSimilarity(ref, spoken) <= 0.50;
   }
 
   double _skeletonSimilarity(String ref, String spoken) {
@@ -1109,7 +1111,7 @@ class DictationSequencer {
     }
   }
 
-  void _commitRed(int w, int matchedWordIndex) {
+  void _commitRed(int w, int matchedWordIndex, {String heard = ''}) {
     if (committedRedWords.contains(w) || committedGreenWords.contains(w)) {
       return;
     }
@@ -1127,9 +1129,15 @@ class DictationSequencer {
         wordId: w,
         surahNumber: currentSurahNumber,
         score: 0.0,
-        cleanAsr: '',
+        // Skipped word: heard = the word he actually went on to read
+        // (empty only when it is the same word, dialog then explains
+        // it was not heard). Expected always filled for the sheet.
+        cleanAsr: heard.isNotEmpty
+            ? heard
+            : (matchedWordIndex == w ? '' : matchedRefText),
         isRed: true,
         isNeutral: false,
+        expectedPhonemes: refText,
       ).toMap(),
     );
   }

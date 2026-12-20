@@ -44,13 +44,13 @@
   <link rel="icon" type="image/png" sizes="512x512" href="icons/Icon-512.png?v=quran" />
 
   <title>Recite Quran - اتلو القران</title>
-  <link rel="manifest" href="manifest.json?v=30">
+  <link rel="manifest" href="manifest.json?v=31">
 
-  <!-- v30: preload the whole critical path in parallel with HTML parsing.
-       All versioned (?v=30 / canvaskit-v30/) = immutable HTTP cache +
+  <!-- v31: preload the whole critical path in parallel with HTML parsing.
+       All versioned (?v=31 / canvaskit-v31/) = immutable HTTP cache +
        cache-first SW, so repeat loads download none of these again. -->
-  <link rel="preload" href="flutter_bootstrap.js?v=30" as="script">
-  <link rel="preload" href="main.dart.js?v=30" as="script">
+  <link rel="preload" href="flutter_bootstrap.js?v=31" as="script">
+  <link rel="preload" href="main.dart.js?v=31" as="script">
   <script>
     // Preload only the CanvasKit variant this browser will actually load
     // (mirrors flutter_bootstrap.js), never all three.
@@ -58,7 +58,7 @@
       var blink = navigator.vendor === 'Google Inc.' || /Edg\//.test(navigator.userAgent);
       var chromium = blink && typeof ImageDecoder !== 'undefined' &&
         typeof Intl !== 'undefined' && 'Segmenter' in Intl;
-      var base = 'canvaskit-v30/' + (chromium ? 'chromium/' : '');
+      var base = 'canvaskit-v31/' + (chromium ? 'chromium/' : '');
       var wasm = document.createElement('link');
       wasm.rel = 'preload'; wasm.as = 'fetch'; wasm.type = 'application/wasm';
       wasm.href = base + 'canvaskit.wasm'; wasm.crossOrigin = 'anonymous';
@@ -80,7 +80,7 @@
       overflow: hidden;
     }
 
-    /* Instant cream loading screen (v30): painted with the first HTML,
+    /* Instant cream loading screen (v31): painted with the first HTML,
        removed as soon as Flutter's first frame mounts. Never a blank page. */
     #natlu-loading {
       position: fixed; inset: 0; z-index: 9999;
@@ -199,13 +199,13 @@
     // Self-contained Setup Engine (IIFE prevents any global identifier clashes)
     (function () {
 
-      // v30: no purge-and-reload. v29 forced every first-time visitor
+      // v31: no purge-and-reload. v29 forced every first-time visitor
       // through a cache wipe + full reload before booting (double load).
-      // index.html/sw.js are no-cache and the v30 SW purges old caches on
+      // index.html/sw.js are no-cache and the v31 SW purges old caches on
       // activate, so stale builds are replaced without reloading the page.
       try {
-        if (!localStorage.getItem('natlu_build_v30')) {
-          localStorage.setItem('natlu_build_v30', '1');
+        if (!localStorage.getItem('natlu_build_v31')) {
+          localStorage.setItem('natlu_build_v31', '1');
           for (const k of Object.keys(localStorage)) {
             if (k.toLowerCase().includes('theme')) localStorage.setItem(k, '"white"');
           }
@@ -228,7 +228,7 @@
       // 2. Flutter Web Bootstrapper
       if (!window.registerAppServiceWorker && 'serviceWorker' in navigator) {
         window.registerAppServiceWorker = function () {
-          navigator.serviceWorker.register('sw.js?v=30', { updateViaCache: 'none' })
+          navigator.serviceWorker.register('sw.js?v=31', { updateViaCache: 'none' })
             .then((reg) => { if (navigator.onLine) reg.update().catch(() => {}); })
             .catch((err) => console.warn('[PWA] ServiceWorker error:', err));
         };
@@ -251,7 +251,7 @@
           setTimeout(registerSW, 1500);
         }
         const s = document.createElement('script');
-        s.src = 'flutter_bootstrap.js?v=30';
+        s.src = 'flutter_bootstrap.js?v=31';
         s.async = true;
         (document.head || document.documentElement).appendChild(s);
       };
@@ -450,12 +450,12 @@
     </div>
   </div>
 
-  <script src="js/correction_sound.js?v=30" defer></script>
-  <script src="js/phonetic_search_bridge.js?v=30" defer></script>
-  <script src="js/pwa_install.js?v=30" defer></script>
-  <script src="js/qvp.js?v=30" defer></script>
-  <script src="js/sherpa-onnx-asr.js?v=30" defer></script>
-  <script src="js/sherpa_official_app.js?v=30" defer></script>
+  <script src="js/correction_sound.js?v=31" defer></script>
+  <script src="js/phonetic_search_bridge.js?v=31" defer></script>
+  <script src="js/pwa_install.js?v=31" defer></script>
+  <script src="js/qvp.js?v=31" defer></script>
+  <script src="js/sherpa-onnx-asr.js?v=31" defer></script>
+  <script src="js/sherpa_official_app.js?v=31" defer></script>
 </body>
 
 </html>

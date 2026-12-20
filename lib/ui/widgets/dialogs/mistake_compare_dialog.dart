@@ -84,12 +84,32 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
     super.dispose();
   }
 
-  static String _clean(String s) => s
-      .replaceAll('ۥ', 'و')
-      .replaceAll('ۦ', 'ي')
-      .replaceAll('ں', 'ن')
-      .replaceAll('۾', 'م')
-      .trim();
+  /// Phoneme strings encode madd length by repetition (وووو = long
+  /// و) and use special glyphs (ۥ ۦ ں ۾ ٱ ٰ). Rendered raw they read
+  /// as garbled Arabic, so collapse them to ordinary readable text:
+  /// one madd letter, normal glyphs, no tatweel, single diacritics.
+  static String _clean(String s) {
+    var out = s
+        .replaceAll('ۥ', 'و')
+        .replaceAll('ۦ', 'ي')
+        .replaceAll('ں', 'ن')
+        .replaceAll('۾', 'م')
+        .replaceAll('ٱ', 'ا')
+        .replaceAll('ٰ', 'ا')
+        .replaceAll('ـ', '')
+        .trim();
+    // Collapse repeated madd letters (ا و ي ى آ) to a single letter.
+    out = out.replaceAllMapped(
+      RegExp(r'([اويىآ])\1+'),
+      (m) => m.group(1)!,
+    );
+    // Collapse duplicated diacritics (e.g. ّّ, ُُ) to one.
+    out = out.replaceAllMapped(
+      RegExp(r'([\u064B-\u0652])\1+'),
+      (m) => m.group(1)!,
+    );
+    return out.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
 
   Future<void> _playOwn(Uint8List clip) async {
     QuranAudioService.instance.stop();
@@ -146,7 +166,9 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
                   child: _box(
                     c,
                     label: isAr ? 'المتوقع' : 'Expected',
-                    value: _clean(m.expectedPhonemes),
+                    value: _clean(m.expectedPhonemes).isEmpty
+                        ? widget.word
+                        : _clean(m.expectedPhonemes),
                     color: c.primary,
                   ),
                 ),
@@ -155,7 +177,11 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
                   child: _box(
                     c,
                     label: isAr ? 'ما سمعه النظام' : 'Heard',
-                    value: _clean(m.heardPhonemes),
+                    value: _clean(m.heardPhonemes).isEmpty
+                        ? (isAr
+                            ? 'لم تُسمع — تخطّيتها أو لم تصل'
+                            : 'Not heard — skipped')
+                        : _clean(m.heardPhonemes),
                     color: c.red,
                   ),
                 ),
@@ -222,7 +248,7 @@ class _MistakeCompareDialogState extends State<MistakeCompareDialog> {
                   color: color, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Text(
-            value.isEmpty ? '—' : value,
+            value,
             textDirection: TextDirection.rtl,
             textAlign: TextAlign.center,
             style: TextStyle(

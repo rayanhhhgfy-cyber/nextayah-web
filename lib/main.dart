@@ -263,6 +263,16 @@ class _OrchestratorState extends State<_Orchestrator>
 
   bool _isInit = true;
   bool _isRecording = false;
+  // Watchdog auto-recovery (v31): if audio chunks keep flowing with
+  // speech level but no transcription tokens arrive, the recognizer
+  // has glitched — reset its session automatically instead of
+  // forcing the reader to toggle listening off/on.
+  Timer? _watchdogTimer;
+  int _lastChunkMs = 0;
+  int _lastTokenMs = 0;
+  int _lastSpeechMs = 0;
+  String _lastWatchdogText = '';
+  int _watchdogRecoveries = 0;
   String _initStatus = 'Starting…';
   bool _isToggling = false; // Prevents double-tap hardware crashes
   bool _isMicStarting = false;
@@ -325,6 +335,7 @@ class _OrchestratorState extends State<_Orchestrator>
         if (_liveCandidateCount < 2 || match.surah == current.$1) return;
         _liveRetargeting = true;
         final moved = await _ctrl!.reanchorLive(match.surah, match.ayah,
+          wordOffset: match.endWordIdx + 1,
           stillActive: () => mounted && _isRecording &&
               session == _liveSessionEpoch &&
               AppState.instance.liveSurahFollowNotifier.value &&
@@ -472,6 +483,10 @@ class _OrchestratorState extends State<_Orchestrator>
 
     // Global subscription for Voice Search text and Endpoint auto-stopping
     _transcriptionSub = _engine.transcriptionStream.listen((res) {
+      if (res.text != _lastWatchdogText) {
+        _lastWatchdogText = res.text;
+        _lastTokenMs = DateTime.now().millisecondsSinceEpoch;
+      }
       if (_isRecording && !_isVoiceSearching &&
           AppState.instance.liveSurahFollowNotifier.value) {
         _considerLiveSurah(res.text, res.streamEpoch);
@@ -913,6 +928,13 @@ class _OrchestratorState extends State<_Orchestrator>
         onChunk: (chunk, isFinal) {
           // Do not feed audio until a recording has successfully started.
           if (QuranAudioService.instance.isPlaying || !_isRecording) return;
+          _lastChunkMs = DateTime.now().millisecondsSinceEpoch;
+          var peak = 0.0;
+          for (final v in chunk) {
+            final a = v.abs();
+            if (a > peak) peak = a;
+          }
+          if (peak > 0.02) _lastSpeechMs = _lastChunkMs;
           WordVoiceStore.instance.addChunk(chunk);
           _ctrl?.feed(chunk, isFinal: isFinal);
           if (!AppState.instance.pauseReviewNotifier.value) {
@@ -1200,6 +1222,7 @@ class _OrchestratorState extends State<_Orchestrator>
             ));
           }
           if (mounted) setState(() => _isRecording = true);
+          _startWatchdog();
           _broadcastMaglisProgress();
         }
       }
@@ -1215,6 +1238,30 @@ class _OrchestratorState extends State<_Orchestrator>
       _finishMicrophoneRequest();
       _isToggling = false;
     }
+  }
+
+  void _startWatchdog() {
+    _watchdogTimer?.cancel();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _lastChunkMs = now;
+    _lastTokenMs = now;
+    _lastSpeechMs = 0;
+    _watchdogTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!mounted || !_isRecording || _isVoiceSearching) return;
+      final t = DateTime.now().millisecondsSinceEpoch;
+      final speechRecent = _lastSpeechMs > 0 && t - _lastSpeechMs < 3000;
+      final tokensStalled = t - _lastTokenMs > 8000;
+      final chunksStalled = t - _lastChunkMs > 5000;
+      if ((speechRecent && tokensStalled) || chunksStalled) {
+        _watchdogRecoveries++;
+        DebugLogger.logSimple('WATCHDOG',
+            'Recognizer stall (speech=$speechRecent tokensStalled=$tokensStalled chunksStalled=$chunksStalled) — auto-reset #$_watchdogRecoveries');
+        _ctrl?.recoverRecognizerSession();
+        _lastTokenMs = t;
+        _lastChunkMs = t;
+        _lastWatchdogText = '';
+      }
+    });
   }
 
   void _stopRecordingForRemoteClaim() {
