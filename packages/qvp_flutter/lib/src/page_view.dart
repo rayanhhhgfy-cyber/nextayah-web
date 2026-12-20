@@ -234,6 +234,7 @@ class QvpPageView extends StatefulWidget {
     this.defaultInk,
     this.controller,
     this.onWordTap,
+    this.onWordLongPress,
     this.onDecorationTap,
     this.onEmptyTap,
     this.onSelectionChanged,
@@ -325,6 +326,9 @@ class QvpPageView extends StatefulWidget {
 
   /// Tap on a word (gap-aware), with the word and its hit.
   final QvpWordTapCallback? onWordTap;
+
+  /// Long-press on a word (takes precedence over selection when set).
+  final QvpWordTapCallback? onWordLongPress;
 
   /// Tap on a decoration that is not a word, with the decoration and its hit.
   final QvpDecorationTapCallback? onDecorationTap;
@@ -851,9 +855,13 @@ class QvpPageViewState extends State<QvpPageView>
   }
 
   void _onLongPressStart(LongPressStartDetails d) {
-    if (!widget.selectionEnabled) return;
     final h = _hitAt(d.localPosition, maxDistance: widget.hitMaxDistance);
     if (h == null || h.word < 0) return;
+    if (widget.onWordLongPress != null) {
+      widget.onWordLongPress!(page.words[h.word], h);
+      return;
+    }
+    if (!widget.selectionEnabled) return;
     _selecting = true;
     _selAnchor = h.word;
     _updateSelection(h.word);
@@ -963,8 +971,10 @@ class QvpPageViewState extends State<QvpPageView>
                   (!widget.panZoomEnabled && widget.onSwipe != null)
                       ? () => _swipeDx = 0.0
                       : null,
-              onLongPressStart:
-                  widget.selectionEnabled ? _onLongPressStart : null,
+              onLongPressStart: (widget.selectionEnabled ||
+                      widget.onWordLongPress != null)
+                  ? _onLongPressStart
+                  : null,
               onLongPressMoveUpdate:
                   widget.selectionEnabled ? _onLongPressMove : null,
               onLongPressEnd: widget.selectionEnabled ? _onLongPressEnd : null,

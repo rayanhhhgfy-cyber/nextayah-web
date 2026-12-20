@@ -134,18 +134,6 @@ class AppGuideDialog extends StatelessWidget {
                   : 'Use voice search in the Surah list to look for a verse. Matches can be uncertain.',
               c: c,
             ),
-            divider,
-
-            // 5. Quran Maglis
-            _buildRow(
-              icon: Icons.groups_rounded,
-              iconColor: const Color(0xFF2563EB),
-              title: isAr ? 'مجلس القرآن' : 'Quran Maglis',
-              text: isAr
-                  ? 'تلاوة جماعية مباشرة بمكالمة صوتية وتصفح مشترك عبر رمز (5 أرقام).'
-                  : 'Recite together live with open voice call & synced pages via a 5-digit code.',
-              c: c,
-            ),
           ],
         ),
       ),

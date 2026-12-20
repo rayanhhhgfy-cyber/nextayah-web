@@ -384,17 +384,6 @@ color: pillBg,
                                             minWidth: minNormalActionWidth,
                                             child: Row(
                                               children: [
-                                                _buildMaglisEntryButton(
-                                                  isDark: isDark,
-                                                  isAr: isAr,
-                                                  width: stdBtnWidth,
-                                                  height: btnHeight,
-                                                  dockHeight: dockHeight,
-                                                  showNewBadge:
-                                                      app.showMaglisNewBadge,
-                                                  onTap: onMaglisTap ?? () {},
-                                                ),
-                                                SizedBox(width: gap),
                                                 Expanded(
                                                   child: _buildSurahPill(
                                                     isDark: isDark,
@@ -771,65 +760,6 @@ color: pillBg,
     );
   }
 
-  Widget _buildMaglisEntryButton({
-    required bool isDark,
-    required bool isAr,
-    required double width,
-    required double height,
-    required double dockHeight,
-    required bool showNewBadge,
-    required VoidCallback onTap,
-  }) {
-    final btn = _buildActionButton(
-      child: _FivePersonsIcon(
-        size: 20.5,
-        isDark: isDark,
-      ),
-      tooltip: isAr ? 'مجلس القرآن' : 'Quran Maglis',
-      isActive: false,
-      isDark: isDark,
-      width: width,
-      height: height,
-      dockHeight: dockHeight,
-      onTap: onTap,
-    );
-
-    if (!showNewBadge) return btn;
-
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        btn,
-        Positioned(
-          top: 3.0,
-          right: isAr ? -2.0 : null,
-          left: isAr ? null : -2.0,
-          child: IgnorePointer(
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 4.5,
-                vertical: 1.5,
-              ),
-              decoration: BoxDecoration(
-                color: const Color(0xFF10B981),
-                borderRadius: BorderRadius.circular(5.0),
-              ),
-              child: Text(
-                isAr ? 'جديد' : 'NEW',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 7.5,
-                  fontWeight: FontWeight.w800,
-                  height: 1.1,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSurahPill({
     required bool isDark,
     required bool isAr,
@@ -926,22 +856,6 @@ class _NonOverflowingActionRow extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Eye-Comfort 5-Members Community Maglis Icon (All 5 Have Heads + Shoulders)
 // ─────────────────────────────────────────────────────────────────────────────
-class _FivePersonsIcon extends StatelessWidget {
-  final double size;
-  final bool isDark;
-
-  const _FivePersonsIcon({required this.size, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _FivePersonsPainter(isDark)),
-    );
-  }
-}
-
 class _FivePersonsPainter extends CustomPainter {
   final bool isDark;
   _FivePersonsPainter(this.isDark);

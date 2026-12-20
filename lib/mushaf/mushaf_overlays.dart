@@ -240,7 +240,10 @@ class MushafOverlays {
           isRecording: isRecording,
         );
         if (leadW0 != null) {
-          final targetWord1Based = leadW0 + 1;
+          // Ayah may continue on the next page: clamp the cursor to
+          // the last word on this page instead of disappearing.
+          final targetWord1Based =
+              (leadW0 + 1).clamp(1, maxWordOnPage);
           for (final w in activeWords) {
             if (w.word == targetWord1Based) {
               activeWordPageIdx = w.index;
@@ -415,13 +418,21 @@ class MushafOverlays {
         final int? status =
             controller.getWordStatus(w.ayah, w.word - 1, surah: w.surah);
 
-        // Verdict colors: green correct, amber tentative/letter mistake,
-        // red whole word wrong.
+        // Final calibration: green correct, RED only definitely-wrong
+        // word, YELLOW only unsure/not-heard-well, PURPLE tajweed and
+        // harakat mistakes.
+        const purple = Color(0xFF9333EA);
+        final bool isHaraka =
+            status == 5 && controller.isHarakaWord(w.surah, w.ayah, w.word - 1);
         final Color? color = status == 1
             ? c.green
             : status == 3
                 ? c.red
-                : (status == 2 || status == 5 ? c.warning : null);
+                : status == 2
+                    ? purple
+                    : status == 5
+                        ? (isHaraka ? purple : c.warning)
+                        : null;
 
         if (color == null) continue;
 
@@ -469,7 +480,7 @@ class MushafOverlays {
             for (final pos in err.letters) {
               if (pos < 0 || pos >= err.count) continue;
               final double sliceRight = right - pos * sliceW;
-              paintWord(c.red,
+              paintWord(isHaraka ? const Color(0xFF6B21A8) : const Color(0xFFB45309),
                   clip: Rect.fromLTRB(
                       sliceRight - sliceW, top - 2, sliceRight, bottom + 2));
             }

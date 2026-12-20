@@ -163,6 +163,23 @@ class HighlightingController extends ChangeNotifier {
   void Function(int surah, int ayah, int phonemeWord, bool uncertain,
       {List<int>? errorLetters, int wordLetterCount})? onUncertainWord;
 
+  /// v29: a flagged word (amber letter/haraka mistake or red whole
+  /// word) with expected vs heard phonemes and ASR stream seconds,
+  /// for tap-to-explain and long-press voice comparison.
+  void Function(
+    int surah,
+    int ayah,
+    int phonemeWord, {
+    required String expectedPhonemes,
+    required String heardPhonemes,
+    required double startSec,
+    required double endSec,
+    required bool isHaraka,
+    required bool isRed,
+    List<int>? errorLetters,
+    int wordLetterCount,
+  })? onMistakeWord;
+
   void reviewPause() {
     if (_state == TrackerState.tracking && _isolateStarted) {
       _alignmentIsolate.reviewPause();
@@ -182,6 +199,17 @@ class HighlightingController extends ChangeNotifier {
     final wordIdInAyah = word.wordInAyah;
     final surah = _targetSurah;
 
+    if (event.isUncertain || event.isRed) {
+      onMistakeWord?.call(surah, ayahNum, wordIdInAyah,
+          expectedPhonemes: event.expectedPhonemes,
+          heardPhonemes: cleanAsr,
+          startSec: event.startSec,
+          endSec: event.endSec,
+          isHaraka: event.isHaraka,
+          isRed: event.isRed,
+          errorLetters: event.errorLetters,
+          wordLetterCount: event.wordLetterCount);
+    }
     if (event.isUncertain) {
       // Also after finalize(): the stop-flush verdict for the last word
       // arrives after the state leaves tracking and must still render.

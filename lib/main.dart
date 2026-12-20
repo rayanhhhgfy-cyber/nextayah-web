@@ -29,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 
 import 'core/app_state.dart';
+import 'core/word_voice_store.dart';
 import 'core/speech_pause_detector.dart';
 import 'core/highlighting_controller.dart';
 import 'ui/tracking_screen.dart';
@@ -912,6 +913,7 @@ class _OrchestratorState extends State<_Orchestrator>
         onChunk: (chunk, isFinal) {
           // Do not feed audio until a recording has successfully started.
           if (QuranAudioService.instance.isPlaying || !_isRecording) return;
+          WordVoiceStore.instance.addChunk(chunk);
           _ctrl?.feed(chunk, isFinal: isFinal);
           if (!AppState.instance.pauseReviewNotifier.value) {
             _pauseDetector.reset();

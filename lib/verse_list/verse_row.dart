@@ -1025,8 +1025,11 @@ class _ActiveWordHighlightPainter extends CustomPainter {
     int getHighlightState(int i) {
       final s = controller.getWordStatus(ayah, i, surah: surah);
       if (s == null || s == 4) return 0;
-      if (s == 5) return 2; // tentative / letter mistake: amber band
-      return s; // 1: green, 2: yellow, 3: red (whole word wrong)
+      // Final calibration: 1 green, 2 yellow=unsure, 3 red=definitely
+      // wrong, 6 purple=tajweed/harakat.
+      if (s == 5) return controller.isHarakaWord(surah, ayah, i) ? 6 : 2;
+      if (s == 2) return 6; // tajweed -> purple
+      return s;
     }
 
     final palette = QuranHighlightPalette.fromTheme(
@@ -1038,7 +1041,11 @@ class _ActiveWordHighlightPainter extends CustomPainter {
     _redPaint.color = palette.redBand;
     _activePaint.color = palette.leadWordBand;
 
+    final purplePaint = Paint()
+      ..style = PaintingStyle.fill
+      ..color = const Color(0xFF9333EA).withValues(alpha: 0.35);
     Paint getPaintForState(int state, bool isActiveWord) {
+      if (state == 6) return purplePaint;
       if (state == 2)
         return _yellowPaint; // keep a tentative hint visible at the current word
       if (isActiveWord) return _activePaint;
@@ -1169,7 +1176,11 @@ class _ActiveWordHighlightPainter extends CustomPainter {
                 sliceRight - sliceW, r.top - 1.5, sliceRight, r.bottom + 1.5),
             const Radius.circular(4.0),
           ),
-          _redPaint,
+          Paint()
+            ..style = PaintingStyle.fill
+            ..color = controller.isHarakaWord(surah, ayah, i)
+                ? const Color(0xFF6B21A8).withValues(alpha: 0.55)
+                : const Color(0xFFB45309).withValues(alpha: 0.55),
         );
       }
     }

@@ -165,4 +165,24 @@ void main() {
     expect(flagged, contains(words.length - 1),
         reason: 'last word must get a verdict on stop');
   });
+
+  test('wrong harakat on 2+ letters flags amber, correct stays green', () {
+    // Al-Fatiha words; swap every fatha<->damma, kasra->fatha.
+    final words = surahs[1]!;
+    String swapVowels(String t) => t
+        .replaceAll('َ', '\uE000')
+        .replaceAll('ُ', 'َ')
+        .replaceAll('\uE000', 'ُ')
+        .replaceAll('ِ', 'َ');
+    final bad = Run(words, 1);
+    bad.feed(swapVowels(words.join('')));
+    bad.seq.flushPending();
+    expect(bad.tentative.length, greaterThan(3),
+        reason: 'harakat mistakes must flag: ${bad.tentative}');
+    final ok = Run(words, 1);
+    ok.feed(words.join(''));
+    ok.seq.flushPending();
+    expect(ok.tentative, isEmpty);
+    expect(ok.reds, isEmpty);
+  });
 }

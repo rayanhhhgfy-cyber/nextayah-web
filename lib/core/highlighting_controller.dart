@@ -4,6 +4,7 @@ import 'package:recite_quran/recite_quran.dart' as rq;
 export 'package:recite_quran/recite_quran.dart' hide HighlightingController;
 
 import 'app_state.dart';
+import 'word_voice_store.dart';
 import '../audio/quran_audio_service.dart';
 import '../ui/widgets/dialogs/dialog_service.dart';
 
@@ -200,6 +201,25 @@ class HighlightStore {
   }
 }
 
+/// One flagged word: what should have been read vs what the system
+/// heard, for the tap explanation and voice comparison sheets.
+class WordMistake {
+  final String expectedPhonemes;
+  final String heardPhonemes;
+  final bool isHaraka;
+  final bool isRed;
+  final List<int> errorLetters;
+  final int wordLetterCount;
+  const WordMistake({
+    required this.expectedPhonemes,
+    required this.heardPhonemes,
+    required this.isHaraka,
+    required this.isRed,
+    required this.errorLetters,
+    required this.wordLetterCount,
+  });
+}
+
 /// HighlightingController
 ///
 /// Decoupled, single-source-of-truth recitation and playback controller.
@@ -213,6 +233,16 @@ class HighlightingController extends rq.HighlightingController {
   // Local-only pause hints; never merge these into remote verdict snapshots.
   final Set<int> _uncertainWords = {};
 
+  /// v29: tentative amber verdicts are HELD before painting. Streaming
+  /// ASR verdicts lag ~2 words behind speech, so a word read correctly
+  /// was painted yellow when the reader was already 2-3 words ahead,
+  /// then flipped green once following words landed. Holding the paint
+  /// for a short window lets that resolution arrive first: if the word
+  /// is passed/cleared while held, yellow never shows. A genuine letter
+  /// mistake still paints amber+red letter, just after the hold.
+  final Map<int, Timer> _pendingUncertain = {};
+  static const Duration _uncertainHold = Duration(milliseconds: 1400);
+
   /// Letter-level mistakes: word key -> (error consonant positions,
   /// word consonant count). Rendered as amber word, red letter(s).
   final Map<int, ({List<int> letters, int count})> _errorLetters = {};
@@ -220,6 +250,15 @@ class HighlightingController extends rq.HighlightingController {
   ({List<int> letters, int count})? errorLettersFor(
           int surah, int ayah, int wordIndex) =>
       _errorLetters[QuranCoordinate.packWordKey(surah, ayah, wordIndex)];
+
+  /// v29 mistake records for tap-to-explain / long-press compare.
+  final Map<int, WordMistake> _mistakes = {};
+  WordMistake? mistakeFor(int surah, int ayah, int wordIndex) =>
+      _mistakes[QuranCoordinate.packWordKey(surah, ayah, wordIndex)];
+
+  /// Harakat mistakes render purple (tajweed category), not yellow.
+  bool isHarakaWord(int surah, int ayah, int wordIndex) =>
+      mistakeFor(surah, ayah, wordIndex)?.isHaraka ?? false;
 
   /// A tentative local-ASR correction, not a confidence-calibrated verdict.
   /// Remote and playback highlights do not use this callback.
@@ -281,6 +320,39 @@ class HighlightingController extends rq.HighlightingController {
     super.config = const rq.TrackerConfig(),
   }) {
     onUncertainWord = _handleUncertainWord;
+    onMistakeWord = _handleMistakeWord;
+  }
+
+  void _handleMistakeWord(
+    int surah,
+    int ayah,
+    int phonemeWord, {
+    required String expectedPhonemes,
+    required String heardPhonemes,
+    required double startSec,
+    required double endSec,
+    required bool isHaraka,
+    required bool isRed,
+    List<int>? errorLetters,
+    int wordLetterCount = 0,
+  }) {
+    final verse = repository.getVerse(surah, ayah);
+    if (verse == null) return;
+    for (int w = 0; w < verse.uthmaniWords.length; w++) {
+      final mapped = w < verse.wordMap.length ? verse.wordMap[w] : w;
+      if (mapped != phonemeWord) continue;
+      final key = QuranCoordinate.packWordKey(surah, ayah, w);
+      _mistakes[key] = WordMistake(
+        expectedPhonemes: expectedPhonemes,
+        heardPhonemes: heardPhonemes,
+        isHaraka: isHaraka,
+        isRed: isRed,
+        errorLetters: errorLetters ?? const [],
+        wordLetterCount: wordLetterCount,
+      );
+      // Cut the reader's own voice for this word from the mic buffer.
+      WordVoiceStore.instance.storeClip(key, startSec, endSec);
+    }
   }
 
   void _handleUncertainWord(
@@ -294,20 +366,31 @@ class HighlightingController extends rq.HighlightingController {
       if (mapped != phonemeWord) continue;
       final key = QuranCoordinate.packWordKey(surah, ayah, w);
       if (uncertain) {
-        if (errorLetters != null && errorLetters.isNotEmpty) {
-          _errorLetters[key] = (letters: errorLetters, count: wordLetterCount);
-        }
         if (_store.getWordStatus(surah, ayah, w) != 0 ||
-            !_uncertainWords.add(key)) {
+            _uncertainWords.contains(key) ||
+            _pendingUncertain.containsKey(key)) {
+          continue;
+        }
+        // Hold the amber paint (see _pendingUncertain): only paint if
+        // still unresolved after the hold window.
+        _pendingUncertain[key] = Timer(_uncertainHold, () {
+          _pendingUncertain.remove(key);
+          if (_store.getWordStatus(surah, ayah, w) != 0) return;
           if (errorLetters != null && errorLetters.isNotEmpty) {
+            _errorLetters[key] =
+                (letters: errorLetters, count: wordLetterCount);
+          }
+          if (_uncertainWords.add(key)) {
+            onLocalWordObservation?.call(surah, ayah, w, 5);
             globalRevision.value++;
             notifyListeners();
           }
-          continue;
-        }
-        onLocalWordObservation?.call(surah, ayah, w, 5);
-        // v28: no 'unclear match' toast — uncertain is not a mistake,
-        // and correct reading must never be interrupted by it.
+        });
+        continue;
+      } else if (_pendingUncertain.containsKey(key)) {
+        // Resolved while held: yellow never painted.
+        _pendingUncertain.remove(key)?.cancel();
+        continue;
       } else if (_uncertainWords.remove(key)) {
         _errorLetters.remove(key);
         onLocalWordObservation?.call(surah, ayah, w, 0);
@@ -438,6 +521,17 @@ class HighlightingController extends rq.HighlightingController {
     if (lastGreen <= 0) return;
     for (int w = 0; w < lastGreen; w++) {
       final key = QuranCoordinate.packWordKey(surah, ayah, w);
+      final held = _pendingUncertain.remove(key);
+      if (held != null) {
+        // Passed while amber was held: cancel paint, word was read.
+        held.cancel();
+        if (_store.getWordStatus(surah, ayah, w) == 0) {
+          _store.markGreen(surah, ayah, w);
+          onLocalWordObservation?.call(surah, ayah, w, 1);
+        }
+        globalRevision.value++;
+        continue;
+      }
       if (_uncertainWords.remove(key)) {
         _errorLetters.remove(key);
         if (_store.getWordStatus(surah, ayah, w) == 0) {
@@ -1213,6 +1307,10 @@ class HighlightingController extends rq.HighlightingController {
           return i;
         }
       }
+      // Cursor must never disappear while recording: if every word is
+      // read/uncertain, park it on the last word until the coordinate
+      // advances to the next ayah.
+      if (totalWords > 0) return totalWords - 1;
     }
     return null;
   }
@@ -1237,6 +1335,10 @@ class HighlightingController extends rq.HighlightingController {
 
   @override
   void clearHighlights() {
+    for (final t in _pendingUncertain.values) {
+      t.cancel();
+    }
+    _pendingUncertain.clear();
     _uncertainWords.clear();
     _store.clearAll();
     _remoteActiveWord = null;
@@ -1762,6 +1864,21 @@ abstract final class QuranInteractionService {
     VoidCallback? onAyahTap,
     List<rq.ReciterError>? overrideErrors,
   }) {
+    // v29: tapping a flagged (amber/red) word explains the mistake.
+    final mistake = controller.mistakeFor(surah, ayah, wordIndex);
+    if (mistake != null) {
+      DialogService.showMistake(
+        context,
+        word: wordText,
+        mistake: mistake,
+        surah: surah,
+        ayah: ayah,
+        wordIndex: wordIndex,
+      );
+      onWordErrorTap?.call();
+      return;
+    }
+
     final bool isAlreadySelected =
         controller.targetSurah == surah && controller.activeAyah.value == ayah;
 
@@ -1817,6 +1934,29 @@ abstract final class QuranInteractionService {
       surah: surah,
       ayah: ayah,
       wordIndex: wordIndex,
+    );
+  }
+
+  /// Long-press a mistaken word: compare your recorded voice with
+  /// the sheikh's recitation of the same word.
+  static void handleWordLongPress({
+    required BuildContext context,
+    required int surah,
+    required int ayah,
+    required int wordIndex,
+    required String wordText,
+    required HighlightingController controller,
+  }) {
+    final mistake = controller.mistakeFor(surah, ayah, wordIndex);
+    if (mistake == null) return;
+    DialogService.showMistake(
+      context,
+      word: wordText,
+      mistake: mistake,
+      surah: surah,
+      ayah: ayah,
+      wordIndex: wordIndex,
+      compareFirst: true,
     );
   }
 

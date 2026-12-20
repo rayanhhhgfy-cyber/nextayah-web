@@ -1,12 +1,12 @@
 // Service Worker for Recite Quran (اتلو القران)
 // Provides best-effort static/dynamic caching and Cross-Origin Isolation (COOP/COEP).
 
-const CACHE_NAME = 'recite-quran-pwa-v28-cream-only';
+const CACHE_NAME = 'recite-quran-pwa-v29';
 const PERMANENT_CACHE_NAME = 'recite-quran-permanent-assets';
 
 const STATIC_PRECACHE = [
   './',
-  'index.html?v=28',
+  'index.html?v=29',
   'manifest.json',
   'icons/favicon.png',
   'icons/apple-touch-icon.png',
@@ -23,9 +23,9 @@ const STATIC_PRECACHE = [
   'js/sherpa_official_app.js',
   'js/sherpa-onnx-wasm-main-asr.js',
   'wasm/sherpa-onnx-wasm-main-asr.wasm',
-  'flutter_bootstrap.js?v=28',
+  'flutter_bootstrap.js?v=29',
   'flutter.js',
-  'main.dart.js?v=28',
+  'main.dart.js?v=29',
   'version.json',
   'canvaskit/canvaskit.js',
   'canvaskit/canvaskit.wasm',
@@ -90,7 +90,7 @@ self.addEventListener('activate', (event) => {
       .then(() => self.clients.matchAll({ type: 'window' }))
       .then((clients) => clients.forEach((c) => {
         // v28: force any page still running the stale dark build to reload
-        if (!c.url.includes('v=28')) c.navigate(c.url.split('?')[0] + '?v=28').catch(() => {});
+        if (!c.url.includes('v=28')) c.navigate(c.url.split('?')[0] + '?v=29').catch(() => {});
       }))
   );
 });

@@ -5,6 +5,7 @@ import 'app_alert_dialogs.dart';
 import 'app_picker_dialogs.dart';
 import 'app_guide_dialogs.dart';
 import 'error_detail_dialog.dart';
+import 'mistake_compare_dialog.dart';
 import 'voice_search_dialog.dart';
 import 'maglis_entry_dialog.dart';
 import 'settings_sheet.dart';
@@ -41,6 +42,27 @@ abstract final class DialogService {
       surah: surah,
       ayah: ayah,
       wordIndex: wordIndex,
+    );
+  }
+
+  /// Tap/long-press a mistaken word: explanation + voice comparison.
+  static void showMistake(
+    BuildContext context, {
+    required String word,
+    required WordMistake mistake,
+    required int surah,
+    required int ayah,
+    required int wordIndex,
+    bool compareFirst = false,
+  }) {
+    MistakeCompareDialog.show(
+      context,
+      word: word,
+      mistake: mistake,
+      surah: surah,
+      ayah: ayah,
+      wordIndex: wordIndex,
+      compareFirst: compareFirst,
     );
   }
 

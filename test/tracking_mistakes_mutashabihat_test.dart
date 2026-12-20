@@ -56,12 +56,15 @@ Set<int> greens(List<Map<String, dynamic>> e) => e
 
 void main() {
   group('mistake tracking', () {
-    test('substituted letters inside a word flag it red, still advance', () {
+    test('substituted letters inside a long word flag yellow unsure, still advance', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       // العالمين said with two wrong consonants, then مالك correct.
       feed(seq, words.sublist(0, 5).join('') + 'الخاخمين' + words[6]);
-      expect(reds(events), contains(5),
+      // Final calibration: red only when definitely wrong; two wrong
+      // consonants in a long word = yellow (unsure), not red.
+      expect(reds(events), isNot(contains(5)));
+      expect(tentative(events), contains(5),
           reason: 'word with substituted consonants must not pass green');
       expect(greens(events), contains(6));
       expect(seq.targetWordCursor, 7);
@@ -78,12 +81,13 @@ void main() {
       expect(tentative(events), contains(15));
     });
 
-    test('two wrong consonants still flag red', () {
+    test('two wrong consonants in long word flag yellow, not red', () {
       final events = <Map<String, dynamic>>[];
       final seq = makeSeq(events);
       feed(seq, words.sublist(0, 15).join('') + 'المستخيخ');
       seq.flushPending();
-      expect(reds(events), contains(15));
+      expect(reds(events), isNot(contains(15)));
+      expect(tentative(events), contains(15));
     });
 
     test('correct recitation with acoustic-confusion noise stays green', () {

@@ -1014,6 +1014,19 @@ class _MushafViewState extends State<MushafView>
     );
   }
 
+  void _onWordLongPress(BuildContext context, QvpPage page, int wordIndex) {
+    if (wordIndex < 0 || wordIndex >= page.words.length) return;
+    final w = page.words[wordIndex];
+    QuranInteractionService.handleWordLongPress(
+      context: context,
+      surah: w.surah,
+      ayah: w.ayah,
+      wordIndex: w.word - 1,
+      wordText: w.text,
+      controller: widget.controller,
+    );
+  }
+
   void _onDecorationTap(QvpDecorationInfo dec) {
     if (dec.surah > 0 && dec.ayah > 0) {
       AppState.instance.markMushafAudioAyahClicked();
@@ -1341,6 +1354,8 @@ class _MushafViewState extends State<MushafView>
       isCurrent: pageNum == _currentPage,
       viewCtrl: _qvpViewCtrl,
       onWordTap: (ctx, page, wordIdx) => _onWordTap(ctx, page, wordIdx),
+      onWordLongPress: (ctx, page, wordIdx) =>
+          _onWordLongPress(ctx, page, wordIdx),
       onDecorationTap: (dec) => _onDecorationTap(dec),
       staticUnderlay: _paintStaticUnderlay,
       underlay: _paintUnderlay,
@@ -1366,6 +1381,8 @@ class _MushafPageItem extends StatefulWidget {
   final QvpViewController viewCtrl;
   final void Function(BuildContext context, QvpPage page, int wordIndex)
       onWordTap;
+  final void Function(BuildContext context, QvpPage page, int wordIndex)?
+      onWordLongPress;
   final void Function(QvpDecorationInfo dec) onDecorationTap;
   final void Function(
           ui.Canvas canvas, Size size, QvpPage page, QvpLayout? layout)?
@@ -1389,6 +1406,7 @@ class _MushafPageItem extends StatefulWidget {
     required this.isCurrent,
     required this.viewCtrl,
     required this.onWordTap,
+    this.onWordLongPress,
     required this.onDecorationTap,
     this.staticUnderlay,
     this.underlay,
@@ -1482,6 +1500,10 @@ class _MushafPageItemState extends State<_MushafPageItem> {
           defaultInk: MushafPalette.of(AppState.instance.isDarkMode).ink,
           onSwipe: null, // Critical: let outer PageView drive horizontal motion
           onWordTap: (word, _) => widget.onWordTap(context, page!, word.index),
+          onWordLongPress: widget.onWordLongPress == null
+              ? null
+              : (word, _) =>
+                  widget.onWordLongPress!(context, page!, word.index),
           onDecorationTap: (dec, _) => widget.onDecorationTap(dec),
           staticUnderlay: widget.staticUnderlay,
           underlay: widget.underlay,

@@ -226,6 +226,10 @@ sealed class IsolateEvent {
               ?.map((e) => (e as num).toInt())
               .toList(),
           wordLetterCount: (map['word_letter_count'] as num?)?.toInt() ?? 0,
+          expectedPhonemes: map['expected_phonemes'] as String? ?? '',
+          startSec: (map['start_sec'] as num?)?.toDouble() ?? 0,
+          endSec: (map['end_sec'] as num?)?.toDouble() ?? 0,
+          isHaraka: map['is_haraka'] as bool? ?? false,
         );
 
       case 'debug':
@@ -259,6 +263,14 @@ class WordMatchedEvent extends IsolateEvent {
   /// [errorLetters] positions).
   final int wordLetterCount;
 
+  /// v29 mistake explanation: expected reference phonemes for the word,
+  /// ASR stream seconds the word was spoken in, and whether the flag is
+  /// a harakat (short vowel) mistake rather than a letter mistake.
+  final String expectedPhonemes;
+  final double startSec;
+  final double endSec;
+  final bool isHaraka;
+
   const WordMatchedEvent({
     required this.wordId,
     this.surahNumber = 0,
@@ -270,6 +282,10 @@ class WordMatchedEvent extends IsolateEvent {
     this.isUncertain = false,
     this.errorLetters,
     this.wordLetterCount = 0,
+    this.expectedPhonemes = '',
+    this.startSec = 0,
+    this.endSec = 0,
+    this.isHaraka = false,
   });
 
   @override
@@ -285,6 +301,10 @@ class WordMatchedEvent extends IsolateEvent {
         'is_uncertain': isUncertain,
         'error_letters': errorLetters,
         'word_letter_count': wordLetterCount,
+        'expected_phonemes': expectedPhonemes,
+        'start_sec': startSec,
+        'end_sec': endSec,
+        'is_haraka': isHaraka,
       };
 }
 

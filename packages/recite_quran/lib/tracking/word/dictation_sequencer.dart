@@ -820,12 +820,14 @@ class DictationSequencer {
   /// a tentative amber flag instead of a definitive red, and extra
   /// inserted speech before the word is tentative too (its attribution
   /// to this word is uncertain).
-  ({int tier, List<int> errorLetters, int letterCount}) _verdictTier(
+  ({int tier, List<int> errorLetters, int letterCount, bool isHaraka}) _verdictTier(
       int w, WordMatchResult result, String slicedAsr, int insertedSpeech) {
     final refStart = wordBoundaries[w];
     final refEnd = wordBoundaries[w + 1];
     final refLen = max(1, refEnd - refStart);
     int hardErrors = 0;
+    int vowelErrors = 0;
+    final Set<int> vowelErrorLetters = {};
     double wordCost = 0.0;
     // Consonant positions in reading order, for letter-level highlight.
     final Map<int, int> consonantPos = {};
@@ -854,6 +856,23 @@ class DictationSequencer {
           final pos = consonantPos[align.refIdx];
           if (pos != null) errorLetters.add(pos);
         }
+        // Harakat check (v29): the model emits short vowels (fatha/
+        // damma/kasra) as phonemes, so a wrong harakat is observable.
+        // One swapped vowel is within ASR noise; two or more in one
+        // word is a real harakat mistake. The letter carrying the
+        // vowel (preceding consonant) is flagged.
+        if (PhoneticCostEngine.isTashkeel(asrCode) &&
+            PhoneticCostEngine.isTashkeel(refCode) &&
+            asrCode != refCode) {
+          vowelErrors++;
+          for (int j = align.refIdx - 1; j >= refStart; j--) {
+            final pos = consonantPos[j];
+            if (pos != null) {
+              vowelErrorLetters.add(pos);
+              break;
+            }
+          }
+        }
       } else if (align.opType == 'delete') {
         final cost = PhoneticCostEngine.getDeletionCost(
             fullPhonemes,
@@ -873,22 +892,30 @@ class DictationSequencer {
     // Two or more hard consonant errors corroborate each other: the
     // word as a whole is wrong = whole-word red. Exactly one hard error
     // is a letter mistake: amber word, that letter red (tier 1 below).
-    if (hardErrors >= 2) {
-      return (tier: 2, errorLetters: const [], letterCount: letterCount);
-    }
-    if (hardErrors >= 1 && norm >= 0.28 && letterCount <= 3) {
-      return (tier: 2, errorLetters: const [], letterCount: letterCount);
+    // Final calibration (v29): RED only when the word is definitely
+    // wrong — two+ hard consonant errors dominating the word (or a
+    // whole-word substitution, handled by the caller). A single hard
+    // error, even in a short word, is YELLOW = unsure / not heard
+    // well, never red: one ASR mishearing must not accuse the reader.
+    if (hardErrors >= 2 && norm >= 0.30) {
+      return (tier: 2, errorLetters: const [], letterCount: letterCount, isHaraka: false);
     }
     if (norm > 0.34 && hardErrors >= 1) {
-      return (tier: 1, errorLetters: letters, letterCount: letterCount);
+      return (tier: 1, errorLetters: letters, letterCount: letterCount, isHaraka: false);
     }
     // Amber requires an actual hard consonant error. Vowel/harakat cost
     // alone (norm) or extra inserted speech before a correctly-read word
     // must not paint a correct word yellow.
     if (hardErrors >= 1) {
-      return (tier: 1, errorLetters: letters, letterCount: letterCount);
+      return (tier: 1, errorLetters: letters, letterCount: letterCount, isHaraka: false);
     }
-    return (tier: 0, errorLetters: const [], letterCount: letterCount);
+    // Wrong harakat on 2+ letters: amber word, those letters red.
+    // (Single-vowel swaps stay green: ASR vowel quality is noisy.)
+    if (vowelErrors >= 2) {
+      final vl = vowelErrorLetters.toList()..sort();
+      return (tier: 1, errorLetters: vl, letterCount: letterCount, isHaraka: true);
+    }
+    return (tier: 0, errorLetters: const [], letterCount: letterCount, isHaraka: false);
   }
 
   /// Consonant skeleton: drop short vowels, collapse doubled letters
@@ -950,7 +977,10 @@ class DictationSequencer {
     final tier = verdict.tier;
     if (tier == 1) {
       _commitUncertain(w, result,
-          errorLetters: verdict.errorLetters, letterCount: verdict.letterCount);
+          errorLetters: verdict.errorLetters,
+          letterCount: verdict.letterCount,
+          slicedTs: slicedTs,
+          isHaraka: verdict.isHaraka);
       return;
     }
     if (tier == 2) {
@@ -970,6 +1000,9 @@ class DictationSequencer {
           cleanAsr: result.cleanAsr,
           isRed: true,
           isNeutral: false,
+          expectedPhonemes: _getWordReference(w),
+          startSec: slicedTs.isEmpty ? 0 : slicedTs.first,
+          endSec: slicedTs.isEmpty ? 0 : slicedTs.last,
         ).toMap(),
       );
       if (w + 1 < wordBoundaries.length &&
@@ -985,7 +1018,10 @@ class DictationSequencer {
   /// commit (tracked with greens for reread clearing) but renders amber,
   /// never as a definitive red.
   void _commitUncertain(int w, WordMatchResult result,
-      {List<int> errorLetters = const [], int letterCount = 0}) {
+      {List<int> errorLetters = const [],
+      int letterCount = 0,
+      List<double> slicedTs = const [],
+      bool isHaraka = false}) {
     if (committedGreenWords.contains(w) || committedRedWords.contains(w)) {
       return;
     }
@@ -1005,6 +1041,10 @@ class DictationSequencer {
         isUncertain: true,
         errorLetters: errorLetters.isEmpty ? null : errorLetters,
         wordLetterCount: letterCount,
+        expectedPhonemes: _getWordReference(w),
+        startSec: slicedTs.isEmpty ? 0 : slicedTs.first,
+        endSec: slicedTs.isEmpty ? 0 : slicedTs.last,
+        isHaraka: isHaraka,
       ).toMap(),
     );
   }
