@@ -1,12 +1,12 @@
-// Service Worker for Recite Quran (اتلو القران) — v33
-// Fast repeat loads: versioned assets (?v=33, canvaskit-v33/) are immutable
+// Service Worker for Recite Quran (اتلو القران) — v34
+// Fast repeat loads: versioned assets (?v=34, canvaskit-v34/) are immutable
 // and served cache-first; everything else same-origin is
 // stale-while-revalidate; navigations are network-first with cache fallback.
 // The 72MB ASR model is never precached — it downloads on tracking start
 // (after consent) and lives in IndexedDB, not in this cache.
 
-const CACHE_NAME = 'recite-quran-pwa-v33';
-const VERSION = '33';
+const CACHE_NAME = 'recite-quran-pwa-v24-1797825881';
+const VERSION = '34';
 
 // CanvasKit variant the Flutter loader will pick on this browser, mirroring
 // flutter_bootstrap.js: Chromium build only for Blink with ImageDecoder +
@@ -58,7 +58,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   // Purge every older cache (v31 and before). No forced page reload:
-  // index.html is no-cache, so the next navigation already gets v33.
+  // index.html is no-cache, so the next navigation already gets v34.
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
