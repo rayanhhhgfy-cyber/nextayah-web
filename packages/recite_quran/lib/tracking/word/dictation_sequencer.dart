@@ -387,8 +387,16 @@ class DictationSequencer {
               // speech instead of jumping on ambiguous wording.
               if (!forceFrontier &&
                   skip > 0 &&
-                  _skipNeedsConfirmation(skip, startW) &&
+                  (_skipNeedsConfirmation(skip, startW) ||
+                      waitingForConfirmation) &&
                   !_skipConfirmed(result, endW, unconsumed, unconsumedTs)) {
+                // Do not let one unconfirmed (possibly spurious, e.g.
+                // confusion-assisted) skip candidate block the search:
+                // a further skip that DOES confirm cleanly (strong
+                // match + following word) is the real resync point.
+                // Candidates after an unconfirmed one must confirm
+                // too, so an ambiguous refrain still cannot steal
+                // the cursor on a mediocre match.
                 waitingForConfirmation = true;
                 break;
               }
@@ -414,6 +422,30 @@ class DictationSequencer {
                 final int skippedWord = targetWordCursor + s;
                 if (s == 0 && wholeWordWrong) {
                   _commitRed(skippedWord, skippedWord, heard: leadingSpeech);
+                } else if (s == 0 &&
+                    leadingSpeech.length >= 3 &&
+                    _skeletonSimilarity(
+                            _getWordReference(skippedWord), leadingSpeech) >=
+                        0.62) {
+                  // Resync upgrade (v34): the leading speech mostly IS
+                  // this word (consonant skeleton >=62% in order, ASR
+                  // garble on top) and the following word aligned
+                  // cleanly, so the word was read; the skip was an
+                  // alignment artefact, not an omission. Painting it
+                  // yellow would punish correct reading. A genuinely
+                  // omitted word has no such speech and stays yellow.
+                  _commitGreen(
+                    skippedWord,
+                    WordMatchResult(
+                      pathCost: result.pathCost,
+                      tokensConsumed: leadingSpeech.length,
+                      cleanAsr: leadingSpeech,
+                      timestamps: const [],
+                      trace: const [],
+                    ),
+                    leadingSpeech,
+                    unconsumedTs,
+                  );
                 } else {
                   _commitUncertain(skippedWord, result,
                       heard: s == 0 && result.leadingSkipped >= 3
@@ -430,7 +462,8 @@ class DictationSequencer {
                 _commitVerdict(w, result, unconsumed, unconsumedTs,
                     insertedSpeech:
                         skip == 0 && m == 0 ? result.leadingSkipped : 0,
-                    capRedAtFrontier: forceFrontier);
+                    capRedAtFrontier: forceFrontier,
+                    isLastInMatch: m == merge - 1);
               }
 
               asrCharAnchor += result.tokensConsumed;
@@ -466,7 +499,31 @@ class DictationSequencer {
                   );
                   _drainPendingTail();
                 } else {
-                  _pendingTail = null;
+                  // Cascade guard (v34): the DP can also delete the
+                  // word's cheap tail phonemes (madd/ghunna repeats)
+                  // in the MIDDLE of the trace and match the final
+                  // consonant early (e.g. الم committing before its
+                  // ۦۦۦۦۦۦم tail arrived). Those deleted phonemes then
+                  // arrive and pollute the NEXT word, yellowing it on
+                  // exact correct reading. Reserve the deleted
+                  // latter-half phonemes as the pending tail too:
+                  // drain consumes them if they arrive, and lifts
+                  // harmlessly on the first non-tail sound if not.
+                  final int wordRefStart = wordBoundaries[endW];
+                  final int mid = wordRefStart +
+                      (wordRefEnd - wordRefStart) ~/ 3;
+                  final deletedTail = StringBuffer();
+                  for (final align in result.trace) {
+                    if (align.opType == 'delete' &&
+                        align.refIdx >= mid &&
+                        align.refIdx < wordRefEnd) {
+                      deletedTail.write(fullPhonemes[align.refIdx]);
+                    }
+                  }
+                  final String tail = deletedTail.toString();
+                  _pendingTail =
+                      (tail.isNotEmpty && tail.length <= 14) ? tail : null;
+                  if (_pendingTail != null) _drainPendingTail();
                 }
               }
               // [EARLY MATCHING - TAIL RESERVATION: END]
@@ -476,7 +533,9 @@ class DictationSequencer {
           }
         }
 
-        if (matched || waitingForPartial || waitingForConfirmation) break;
+        // waitingForConfirmation alone does not stop the skip search
+        // (see above); it only means no candidate confirmed yet.
+        if (matched || waitingForPartial) break;
       }
 
       if (!matched) {
@@ -1040,23 +1099,89 @@ class DictationSequencer {
     return confirm.pathCost <= 0.25 && confirm.leadingSkipped <= 2;
   }
 
+  /// True when [heardCode] equals a consonant adjacent to reference
+  /// position [refIdx] (skipping tashkeel, crossing word boundaries):
+  /// the heard sound is assimilation to a neighbour (idgham/wasl),
+  /// not an unrelated wrong letter.
+  bool _isNeighbourConsonant(int refIdx, int heardCode) {
+    for (final dir in const [-1, 1]) {
+      int i = refIdx + dir;
+      while (i >= 0 &&
+          i < fullPhonemes.length &&
+          PhoneticCostEngine.isTashkeel(fullPhonemes.codeUnitAt(i))) {
+        i += dir;
+      }
+      if (i >= 0 &&
+          i < fullPhonemes.length &&
+          fullPhonemes.codeUnitAt(i) == heardCode) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether the unconsumed consonant right after a match is this
+  /// word's heard (wrong) final letter rather than the next word's
+  /// opening. True at stop-flush / surah end, or when the next word
+  /// does not match the trailing speech but does match after it.
+  bool _trailingIsWrongFinalLetter(int w, WordMatchResult result,
+      String slicedAsr, int refCode, bool frontierFlush) {
+    final int trailing = result.tokensConsumed;
+    if (trailing >= slicedAsr.length) return false;
+    if (frontierFlush || w + 1 >= _wordCount) return true;
+    final String rest = slicedAsr.substring(trailing);
+    // Not enough following speech to tell yet: stay weak (green).
+    if (rest.length < 3) return false;
+    final next = _matcher.matchWord(
+      asrText: rest,
+      asrTimestamps: const [],
+      fullPhonemes: fullPhonemes,
+      refStart: wordBoundaries[w + 1],
+      refEnd: wordBoundaries[w + 2],
+      config: config,
+      isTajweed: isTajweed,
+    );
+    if (next != null && !next.isPartial && next.pathCost <= 0.25) {
+      return false; // trailing speech opens the next word cleanly
+    }
+    final after = _matcher.matchWord(
+      asrText: rest.substring(1),
+      asrTimestamps: const [],
+      fullPhonemes: fullPhonemes,
+      refStart: wordBoundaries[w + 1],
+      refEnd: wordBoundaries[w + 2],
+      config: config,
+      isTajweed: isTajweed,
+    );
+    return after != null && !after.isPartial && after.pathCost <= 0.25;
+  }
+
   /// Per-word verdict tier: 0 green, 1 tentative (uncertain), 2 red.
   ///
-  /// A single hard consonant discrepancy is indistinguishable from one
-  /// ASR mishearing, which happens on correct reading throughout the
-  /// Quran; the previous rule (one hard error in any word of <=8
-  /// phonemes = red) therefore false-flagged correct recitation. Red now
-  /// requires corroboration: two hard errors, one hard error dominating
-  /// a short word, or a high overall cost. A lone hard error surfaces as
-  /// a tentative amber flag instead of a definitive red, and extra
-  /// inserted speech before the word is tentative too (its attribution
-  /// to this word is uncertain).
+  /// v34 yellow calibration. The old rule painted amber for ANY single
+  /// hard consonant discrepancy, and phone-mic ASR produces one of those
+  /// in roughly one word in eight on a correct reading (measured:
+  /// 12.8% false-yellow under realistic seeded noise), which is the
+  /// "a lot of yellow words" the reader reported. Errors are now split
+  /// by evidence strength:
+  ///  - STRONG: a consonant clearly heard as an unrelated consonant.
+  ///    That is a heard wrong letter: amber with that letter red (one),
+  ///    red when two dominate the word at high cost.
+  ///  - WEAK: a consonant simply not heard (CTC deletion, above all
+  ///    word-final at waqf/lag), a madd vowel heard as / instead of a
+  ///    consonant, or assimilation to a neighbouring consonant
+  ///    (idgham/wasl variants). One weak deviation inside an otherwise
+  ///    cleanly-aligned word is poor hearing, not a mistake: green.
+  ///    Weak errors only flag when they pile up (>=3, or >=2 in a
+  ///    short word where they are most of the word).
   ({int tier, List<int> errorLetters, int letterCount, bool isHaraka}) _verdictTier(
-      int w, WordMatchResult result, String slicedAsr, int insertedSpeech) {
+      int w, WordMatchResult result, String slicedAsr, int insertedSpeech,
+      {bool frontierFlush = false, bool isLastInMatch = true}) {
     final refStart = wordBoundaries[w];
     final refEnd = wordBoundaries[w + 1];
     final refLen = max(1, refEnd - refStart);
-    int hardErrors = 0;
+    int strongErrors = 0;
+    int weakErrors = 0;
     int vowelErrors = 0;
     final Set<int> vowelErrorLetters = {};
     double wordCost = 0.0;
@@ -1070,6 +1195,7 @@ class DictationSequencer {
     }
     final int letterCount = max(1, consonantPos.length);
     final Set<int> errorLetters = {};
+    final Set<int> strongLetters = {};
     for (final align in result.trace) {
       if (align.refIdx < refStart || align.refIdx >= refEnd) continue;
       final refCode = fullPhonemes.codeUnitAt(align.refIdx);
@@ -1083,8 +1209,22 @@ class DictationSequencer {
         if (cost >= 1.0 &&
             !PhoneticCostEngine.isTashkeel(asrCode) &&
             !PhoneticCostEngine.isTashkeel(refCode)) {
-          hardErrors++;
+          // Weak substitution: madd involved on either side (CTC
+          // vowelisation), or the heard consonant is a neighbour in
+          // the reference (assimilation / idgham / wasl variant, incl.
+          // across the word boundary). Anything else was clearly
+          // heard as a different letter: strong.
+          final bool weak =
+              PhoneticCostEngine.isMaddVowel(refCode) ||
+                  PhoneticCostEngine.isMaddVowel(asrCode) ||
+                  _isNeighbourConsonant(align.refIdx, asrCode);
           final pos = consonantPos[align.refIdx];
+          if (weak) {
+            weakErrors++;
+          } else {
+            strongErrors++;
+            strongLetters.add(pos!);
+          }
           if (pos != null) errorLetters.add(pos);
         }
         // Harakat check (v29): the model emits short vowels (fatha/
@@ -1111,40 +1251,73 @@ class DictationSequencer {
             config.standardDeletionCost,
             config.acousticConfusionCost);
         wordCost += cost;
-        // Madd/weak deletions are not hard errors: CTC routinely
-        // under-emits long vowels (ا و ي ۥ ۦ) and hamza variants on a
-        // correct reading, so a missing madd must not count toward a
-        // red verdict or paint its letter as a mistake.
+        // A deletion is weak evidence by construction: the consonant
+        // was not heard, and CTC drops consonants (word-final ones at
+        // waqf/lag above all) on correct reading far more often than
+        // a reader drops a letter and continues perfectly. Madd and
+        // hamza deletions do not count at all.
         if (cost >= 1.0 &&
             !PhoneticCostEngine.isTashkeel(refCode) &&
             !PhoneticCostEngine.isMaddVowel(refCode) &&
             !PhoneticCostEngine.isWeakLetter(refCode)) {
-          hardErrors++;
           final pos = consonantPos[align.refIdx];
+          // Stop-flush exception: the endpoint search prefers the
+          // earliest endpoint on a cost tie, so a wrong final letter
+          // (المستقيخ for المستقيم) is left unconsumed and the final
+          // consonant reads as a mere deletion. At flush there is no
+          // next word coming: an unconsumed consonant right after the
+          // match IS the heard final letter, so it is strong evidence.
+          final bool isLastConsonant =
+              pos != null && pos == letterCount - 1;
+          final int trailing = result.tokensConsumed;
+          final bool heardWrongFinal = isLastInMatch &&
+              isLastConsonant &&
+              _trailingIsWrongFinalLetter(
+                  w, result, slicedAsr, refCode, frontierFlush) &&
+              trailing < slicedAsr.length &&
+              !PhoneticCostEngine.isTashkeel(
+                  slicedAsr.codeUnitAt(trailing)) &&
+              !PhoneticCostEngine.isMaddVowel(
+                  slicedAsr.codeUnitAt(trailing)) &&
+              PhoneticCostEngine.getSubstitutionCost(
+                      slicedAsr.codeUnitAt(trailing), refCode,
+                      config.acousticConfusionCost) >=
+                  1.0 &&
+              !_isNeighbourConsonant(
+                  align.refIdx, slicedAsr.codeUnitAt(trailing));
+          if (heardWrongFinal) {
+            strongErrors++;
+            strongLetters.add(pos!);
+          } else {
+            weakErrors++;
+          }
           if (pos != null) errorLetters.add(pos);
         }
       }
     }
     final norm = wordCost / refLen;
     final letters = errorLetters.toList()..sort();
-    // RED only when the word is definitely wrong: at least two hard
-    // consonant errors, those errors dominating the word's letters
-    // (>= half), and a high overall cost. Two mishearings inside a
-    // long word, or errors that do not dominate, are YELLOW = unsure
-    // with the error letters red on amber. A single hard error is
-    // likewise a letter mistake, never whole-word red: one ASR
-    // mishearing must not accuse the reader.
-    if (hardErrors >= 2 &&
+    final int hardErrors = strongErrors + weakErrors;
+    // RED only when the word is definitely wrong: at least two
+    // clearly-heard wrong letters dominating the word (>= half its
+    // letters) at high overall cost. Deletions alone never red: not
+    // hearing a word is yellow unsure, not proof it was wrong.
+    if (strongErrors >= 2 &&
         hardErrors / letterCount >= 0.5 &&
         norm >= 0.40) {
       // Keep the error letters: a frontier-capped red renders as amber
       // with those letters red instead of an unexplained yellow.
       return (tier: 2, errorLetters: letters, letterCount: letterCount, isHaraka: false);
     }
-    // Amber requires an actual hard consonant error. Vowel/harakat cost
-    // alone (norm) or extra inserted speech before a correctly-read word
-    // must not paint a correct word yellow.
-    if (hardErrors >= 1) {
+    // One clearly-heard wrong letter: amber word, that letter red.
+    if (strongErrors >= 1) {
+      final sl = strongLetters.toList()..sort();
+      return (tier: 1, errorLetters: sl, letterCount: letterCount, isHaraka: false);
+    }
+    // Weak deviations only flag when they pile up: three not-heard
+    // consonants, or two in a short word (most of the word unheard).
+    // A single weak deviation in a clean alignment stays green.
+    if (weakErrors >= 3 || (weakErrors >= 2 && letterCount <= 4)) {
       return (tier: 1, errorLetters: letters, letterCount: letterCount, isHaraka: false);
     }
     // Wrong harakat on 2+ letters: amber word, those letters red.
@@ -1240,8 +1413,10 @@ class DictationSequencer {
     List<double> slicedTs, {
     int insertedSpeech = 0,
     bool capRedAtFrontier = false,
+    bool isLastInMatch = true,
   }) {
-    final verdict = _verdictTier(w, result, slicedAsr, insertedSpeech);
+    final verdict = _verdictTier(w, result, slicedAsr, insertedSpeech,
+        frontierFlush: capRedAtFrontier, isLastInMatch: isLastInMatch);
     var tier = verdict.tier;
     if (capRedAtFrontier && tier == 2) {
       // Stop-flush frontier: the recognizer may simply not have

@@ -125,31 +125,46 @@ class PhoneticCostEngine {
       case 0x0650: // ِ (Kasra) (smaller than Small Yaa 0x06E6)
         return refCode == 0x06E6; // ۦ (Small Yaa)
 
-      // Consonant acoustic confusions
+      // Consonant acoustic confusions. NOTE: codes are sorted ascending
+      // above, so each case is the SMALLER code and refCode the larger;
+      // a pair listed the other way round can never fire (the old
+      // ع<->ء entry was dead for exactly that reason).
+      case 0x0621: // ء
+        return refCode == 0x0639; // ع
+      case 0x0628: // ب
+        return refCode == 0x0641 || refCode == 0x0645; // ف, م (labials)
       case 0x062A: // ت
         return refCode == 0x0637 ||
             refCode == 0x062B ||
             refCode == 0x062F; // ط, ث, د
       case 0x062B: // ث
-        return refCode == 0x0633; // س
+        return refCode == 0x0633 || refCode == 0x0641; // س, ف
       case 0x062C: // ج
         return refCode == 0x0632 || refCode == 0x0634; // ز, ش
       case 0x062D: // ح
-        return refCode == 0x0647; // ه
+        return refCode == 0x0647 ||
+            refCode == 0x062E ||
+            refCode == 0x0639; // ه, خ, ع (throat fricatives)
       case 0x062E: // خ
         return refCode == 0x063A; // غ
       case 0x062F: // د
-        return refCode == 0x0630 || refCode == 0x0636; // ذ, ض
+        return refCode == 0x0630 ||
+            refCode == 0x0636 ||
+            refCode == 0x0637; // ذ, ض, ط
       case 0x0630: // ذ
         return refCode == 0x0632 || refCode == 0x0638; // ز, ظ
+      case 0x0631: // ر
+        return refCode == 0x0644; // ل (liquids; the classic ASR swap)
+      case 0x0632: // ز
+        return refCode == 0x0633; // س (voicing pair)
       case 0x0633: // س
-        return refCode == 0x0635; // ص
+        return refCode == 0x0635 || refCode == 0x0634; // ص, ش
       case 0x0636: // ض
         return refCode == 0x0638; // ظ
-      case 0x0639: // ع
-        return refCode == 0x0621; // ء
       case 0x0642: // ق
         return refCode == 0x0643; // ك
+      case 0x0645: // م
+        return refCode == 0x0646; // ن (nasals; idgham/ghunna region)
       default:
         return false;
     }
