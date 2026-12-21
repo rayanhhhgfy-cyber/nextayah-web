@@ -240,6 +240,25 @@ class HighlightingController extends ChangeNotifier {
           errorLetters: event.errorLetters,
           wordLetterCount: event.wordLetterCount,
           isPauseHint: event.isPauseHint && !downgraded);
+      // An amber verdict is still progress: advance the active ayah
+      // and notify, or a run of amber words (long madd-heavy ayahs)
+      // froze the coordinate/page and the cursor appeared stuck in
+      // place while the reader read on. Pause hints are not verdicts
+      // and do not advance anything.
+      if (!event.isPauseHint || downgraded) {
+        if (activeAyah.value != null && ayahNum > activeAyah.value!) {
+          for (int a = activeAyah.value!; a < ayahNum; a++) {
+            _highlights.markAyahCompleted(surah, a);
+          }
+          activeAyah.value = ayahNum;
+          final v = repository.getVerse(_targetSurah, ayahNum);
+          if (v != null) {
+            _currentMatch = VerseMatch(verse: v, score: 1.0);
+            onAyahChanged?.call();
+          }
+        }
+        notifyListeners();
+      }
       return;
     }
     onUncertainWord?.call(surah, ayahNum, wordIdInAyah, false);

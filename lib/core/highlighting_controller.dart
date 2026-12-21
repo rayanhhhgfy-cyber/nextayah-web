@@ -272,6 +272,15 @@ class HighlightingController extends rq.HighlightingController {
   final Map<int, Timer> _pendingUncertain = {};
   static const Duration _uncertainHold = Duration(milliseconds: 1400);
 
+  /// Words whose amber paint is held but which the reader has already
+  /// passed. They count as READ for the lead cursor (and hifz unblur)
+  /// from the moment the verdict arrives, even though the amber paint
+  /// itself waits out the hold: previously a held word still looked
+  /// unread, so the cursor parked on it for the whole hold and, with
+  /// several ambers in a row, tracking visibly lagged/stayed in place
+  /// behind the recitation (Al-Baqarah 183-184 report).
+  final Set<int> _heldUncertainKeys = {};
+
   /// Letter-level mistakes: word key -> (error consonant positions,
   /// word consonant count). Rendered as amber word, red letter(s).
   final Map<int, ({List<int> letters, int count})> _errorLetters = {};
@@ -402,6 +411,7 @@ class HighlightingController extends rq.HighlightingController {
         // also clears stale mistake/letter records on a downgrade.
         final held = _pendingUncertain.remove(key);
         held?.cancel();
+        _heldUncertainKeys.remove(key);
         _pauseHintKeys.remove(key);
         if (_uncertainWords.remove(key)) {
           _errorLetters.remove(key);
@@ -443,9 +453,18 @@ class HighlightingController extends rq.HighlightingController {
         _pendingUncertain.remove(key)?.cancel();
       }
       // Hold the amber paint (see _pendingUncertain): only paint if
-      // still unresolved after the hold window.
+      // still unresolved after the hold window. The word counts as
+      // read for the cursor right away, and listeners are notified
+      // now so the cursor moves with the recitation instead of
+      // waiting out the hold parked on this word.
+      if (!isPauseHint) {
+        _heldUncertainKeys.add(key);
+        globalRevision.value++;
+        notifyListeners();
+      }
       _pendingUncertain[key] = Timer(_uncertainHold, () {
         _pendingUncertain.remove(key);
+        _heldUncertainKeys.remove(key);
         if (_store.getWordStatus(surah, ayah, w) != 0) {
           _pauseHintKeys.remove(key);
           return;
@@ -471,6 +490,7 @@ class HighlightingController extends rq.HighlightingController {
       _pendingUncertain.remove(key)?.cancel();
     }
     _uncertainWords.removeWhere(where);
+    _heldUncertainKeys.removeWhere(where);
     _pauseHintKeys.removeWhere(where);
     _errorLetters.removeWhere((key, _) => where(key));
     _mistakes.removeWhere((key, _) => where(key));
@@ -581,6 +601,7 @@ class HighlightingController extends rq.HighlightingController {
       final key = QuranCoordinate.packWordKey(surah, ayah, w0);
       // The engine verdict supersedes any tentative amber for the word.
       _pendingUncertain.remove(key)?.cancel();
+      _heldUncertainKeys.remove(key);
       _pauseHintKeys.remove(key);
       _uncertainWords.remove(key);
       _errorLetters.remove(key);
@@ -629,6 +650,7 @@ class HighlightingController extends rq.HighlightingController {
       if (!passed) continue;
       _pauseHintKeys.remove(key);
       _pendingUncertain.remove(key)?.cancel();
+      _heldUncertainKeys.remove(key);
       _uncertainWords.remove(key);
       _errorLetters.remove(key);
       _mistakes.remove(key);
@@ -942,9 +964,15 @@ class HighlightingController extends rq.HighlightingController {
   bool isWordNeutral(int ayah, int wordIndex, {int? surah}) =>
       _store.isNeutral(surah ?? targetSurah, ayah, wordIndex);
 
-  /// Whether the word carries any recitation state (green/yellow/red/neutral).
-  bool isWordRead(int ayah, int wordIndex, {int? surah}) =>
-      _store.isRead(surah ?? targetSurah, ayah, wordIndex);
+  /// Whether the word carries any recitation state (green/yellow/red/neutral),
+  /// or a held/painted tentative amber verdict: the reader has passed
+  /// it either way, so the cursor must not park on it.
+  bool isWordRead(int ayah, int wordIndex, {int? surah}) {
+    final s = surah ?? targetSurah;
+    if (_store.isRead(s, ayah, wordIndex)) return true;
+    final key = QuranCoordinate.packWordKey(s, ayah, wordIndex);
+    return _uncertainWords.contains(key) || _heldUncertainKeys.contains(key);
+  }
 
   /// Numeric status representation for high-speed rendering:
   /// 1: Green (Correct)

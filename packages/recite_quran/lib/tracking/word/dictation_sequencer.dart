@@ -42,6 +42,8 @@ class DictationSequencer {
   int _lastReanchorAttemptLen = -1;
   int _lastRereadPrecheckOffset = -1;
   int _lastRereadPrecheckLen = -1;
+  int _lastRecoveryScanCursor = -1;
+  int _lastRecoveryScanLen = -1;
 
   // ── Tracking ──
   int targetWordCursor = 0;
@@ -284,9 +286,19 @@ class DictationSequencer {
       }
       // [EARLY MATCHING - FRONTIER SHIELD: END]
 
-      final unconsumed = currentSegmentAsrText.substring(asrCharAnchor);
+      // Cap the slice the matcher/scans see: a stalled cursor lets
+      // the unconsumed buffer grow without bound, and every DP match
+      // is O(buffer x word). 160 phonemes (~20 words) is far beyond
+      // any endpoint/lookahead the loop can commit in one pass; the
+      // rest stays buffered for the next pass after the anchor moves.
+      final int sliceEnd =
+          min(currentSegmentAsrText.length, asrCharAnchor + 160);
+      final unconsumed =
+          currentSegmentAsrText.substring(asrCharAnchor, sliceEnd);
       final int tsStart = min(asrCharAnchor, currentSegmentTimestamps.length);
-      final unconsumedTs = currentSegmentTimestamps.sublist(tsStart);
+      final int tsEnd = min(
+          currentSegmentTimestamps.length, tsStart + unconsumed.length);
+      final unconsumedTs = currentSegmentTimestamps.sublist(tsStart, tsEnd);
 
       bool matched = false;
       bool waitingForPartial = false;
@@ -539,10 +551,25 @@ class DictationSequencer {
       }
 
       if (!matched) {
+        // Expensive recovery scans (48-word reread search, fuzzy
+        // reanchor) run at most once per ~6 new phonemes at the same
+        // cursor: re-running them on every ASR chunk while stalled
+        // saturated the main thread and made tracking lag behind
+        // speech. The watchdog below still runs every sync, so the
+        // cursor can never park. Flush bypasses the gate.
+        final bool recoveryDue = forceFrontier ||
+            _lastRecoveryScanCursor != targetWordCursor ||
+            unconsumed.length - _lastRecoveryScanLen >= 6 ||
+            unconsumed.length < _lastRecoveryScanLen;
+        if (recoveryDue) {
+          _lastRecoveryScanCursor = targetWordCursor;
+          _lastRecoveryScanLen = unconsumed.length;
+        }
         // Reread recovery (both modes): the reciter went back and repeated
         // earlier words (typically restarting the ayah). The forward-only
         // cursor could never follow that, so tracking desynced for good.
-        if (!waitingForPartial &&
+        if (recoveryDue &&
+            !waitingForPartial &&
             _attemptRereadRewind(unconsumed, unconsumedTs)) {
           continue;
         }
@@ -551,7 +578,7 @@ class DictationSequencer {
         // ambiguity guard inside suppresses refrain jumps). If unconsumed
         // speech exceeds the stall threshold, any local partial match on
         // the current word was merely an accidental prefix collision.
-        if (config.enableAutoReanchor) {
+        if (recoveryDue && config.enableAutoReanchor) {
           final int oldCursor = targetWordCursor;
           _attemptAutoReanchor();
           if (targetWordCursor != oldCursor) {
@@ -901,13 +928,22 @@ class DictationSequencer {
     if (qLen < min(18, config.reanchorStallThreshold)) return null;
 
     final int maxDist = (qLen * 0.22).toInt();
-    final List<FuzzyMatch> matches =
-        findNearMatches(queryText, fullPhonemes, maxDist);
+    // Search only a window around the cursor (16 words back, 48
+    // ahead): far jumps are refused by the guards below anyway, and
+    // on web findNearMatches falls back to O(query x text) DP, so a
+    // whole-surah search (Al-Baqarah ~40k phonemes, up to 3 probes
+    // per sync on the main thread) was the tracking-lag source.
+    final int winStartWord = max(0, targetWordCursor - 16);
+    final int winEndWord = min(_wordCount, targetWordCursor + 48);
+    final int winStart = wordBoundaries[winStartWord];
+    final int winEnd = wordBoundaries[winEndWord];
+    final List<FuzzyMatch> matches = findNearMatches(
+        queryText, fullPhonemes.substring(winStart, winEnd), maxDist);
     if (matches.isEmpty) return null;
 
     final List<({int wordIndex, int dist})> candidateWords = [];
     for (final m in matches) {
-      final int w = _findWordIndexAtPhonemeOffset(m.start);
+      final int w = _findWordIndexAtPhonemeOffset(winStart + m.start);
       if (w != targetWordCursor && w != targetWordCursor + 1) {
         candidateWords.add((wordIndex: w, dist: m.dist));
       }
@@ -1223,7 +1259,7 @@ class DictationSequencer {
             weakErrors++;
           } else {
             strongErrors++;
-            strongLetters.add(pos!);
+            strongLetters.add(pos!); // ignore: unnecessary_non_null_assertion
           }
           if (pos != null) errorLetters.add(pos);
         }
@@ -1287,7 +1323,7 @@ class DictationSequencer {
                   align.refIdx, slicedAsr.codeUnitAt(trailing));
           if (heardWrongFinal) {
             strongErrors++;
-            strongLetters.add(pos!);
+            strongLetters.add(pos!); // ignore: unnecessary_non_null_assertion
           } else {
             weakErrors++;
           }
